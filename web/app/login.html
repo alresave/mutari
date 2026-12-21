@@ -63,6 +63,16 @@ Login
 <script src="/app/supabase.js"></script>
 <script>
 
+function destinationAfterLogin(fallback) {
+  const next = new URLSearchParams(window.location.search).get("next");
+  if (!next) return fallback;
+  try {
+    const url = new URL(next, window.location.origin);
+    if (url.origin === window.location.origin && url.pathname === "/app/admin.html") return url.pathname + url.search;
+  } catch (_) { /* Ignore invalid destinations. */ }
+  return fallback;
+}
+
 async function signup() {
 
 const name = document.getElementById("name").value
@@ -72,7 +82,7 @@ const password = document.getElementById("password").value
 const { data, error } = await (await Mutari.client()).auth.signUp({ email, password, options: { data: { name } } })
 if(error){ document.getElementById("error").innerText=error.message; return }
 if(!data.session){ document.getElementById("error").innerText="Check your email to confirm your account, then sign in."; return }
-window.location.href="/app/index.html"
+window.location.href=destinationAfterLogin("/app/index.html")
 
 }
 
@@ -83,7 +93,7 @@ const password=document.getElementById("password").value
 
 const { error } = await (await Mutari.client()).auth.signInWithPassword({ email, password })
 if(error){ document.getElementById("error").innerText=error.message; return }
-window.location.href="/app/matches.html"
+window.location.href=destinationAfterLogin("/app/matches.html")
 
 }
 

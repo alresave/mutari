@@ -1,11 +1,12 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { projectKey } from "../_shared/keys.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: cors });
 
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
-  const client = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: request.headers.get("Authorization") ?? "" } } });
+  const client = createClient(Deno.env.get("SUPABASE_URL")!, projectKey("publishable"), { global: { headers: { Authorization: request.headers.get("Authorization") ?? "" } } });
   const { data: { user } } = await client.auth.getUser();
   if (!user) return response({ error: "unauthorized" }, 401);
   const path = new URL(request.url).pathname.replace(/^.*\/teams/, "") || "/";

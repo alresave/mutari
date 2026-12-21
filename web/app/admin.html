@@ -40,7 +40,12 @@ document.getElementById('acceptForm').onsubmit = async event => { event.preventD
 document.getElementById('refresh').onclick = refresh;
 const inviteFromUrl = new URLSearchParams(window.location.search).get('invite');
 if (inviteFromUrl) document.querySelector('#acceptForm input[name="code"]').value = inviteFromUrl;
-Mutari.session().then(session => { if (!session) window.location = '/app/login.html'; else refresh(); });
+Mutari.session().then(session => {
+  if (!session) {
+    const next = inviteFromUrl ? `/app/admin.html?invite=${encodeURIComponent(inviteFromUrl)}` : '/app/admin.html';
+    window.location = `/app/login.html?next=${encodeURIComponent(next)}`;
+  } else refresh();
+});
 </script>
 </body>
 </html>

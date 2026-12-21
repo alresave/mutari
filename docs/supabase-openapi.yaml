@@ -1,0 +1,144 @@
+openapi: 3.0.3
+info:
+  title: Mutari Supabase Edge API
+  version: 1.0.0
+  description: >-
+    Authentication uses a Supabase access token and the project publishable API key.
+    Similarity scores are descriptive and are not validated predictions.
+servers:
+  - url: https://zbufjnwfrsymatviaeln.supabase.co/functions/v1
+security:
+  - apiKey: []
+    bearerAuth: []
+paths:
+  /mcp/questions:
+    get:
+      summary: List questionnaire questions
+      security:
+        - apiKey: []
+      responses:
+        '200':
+          description: Questions and their blocks, ordered by dimension
+  /mcp/answers:
+    post:
+      summary: Save one answer for every question
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  minItems: 64
+                  maxItems: 64
+                  items:
+                    type: object
+                    required: [question_id, value]
+                    properties:
+                      question_id: { type: integer }
+                      value: { type: number, minimum: 0, maximum: 1 }
+      responses:
+        '200': { description: Answers stored }
+        '400': { description: Invalid or incomplete answers }
+        '401': { description: Authentication required }
+  /mcp/matches:
+    get:
+      summary: List person matches with overall and per-block similarity
+      responses:
+        '200':
+          description: Matches; scores range from -100 to 100 and may be null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  matches:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user_id: { type: string, format: uuid }
+                        name: { type: string }
+                        photo_url: { type: string }
+                        score: { type: integer, nullable: true }
+                        block_scores: { type: object, additionalProperties: { type: integer, nullable: true } }
+                        top_block: { type: string, nullable: true }
+                        secondary_alignment: { type: string, nullable: true }
+                        lowest_alignment: { type: string, nullable: true }
+        '401': { description: Authentication required }
+  /teams:
+    get:
+      summary: List accessible teams
+      responses:
+        '200': { description: Team list }
+        '401': { description: Authentication required }
+  /teams/{teamId}/{analysis}:
+    get:
+      summary: Fetch team matches, culture, gaps or hiring profile
+      parameters:
+        - { in: path, name: teamId, required: true, schema: { type: integer } }
+        - { in: path, name: analysis, required: true, schema: { type: string, enum: [matches, culture, gaps, hiring-profile] } }
+      responses:
+        '200': { description: Team analysis }
+        '400': { description: Invalid request or access denied }
+        '401': { description: Authentication required }
+  /teams/{teamId}/fit/{candidateId}:
+    get:
+      summary: Compare a candidate with a team vector
+      parameters:
+        - { in: path, name: teamId, required: true, schema: { type: integer } }
+        - { in: path, name: candidateId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Fit result or null when unavailable }
+        '400': { description: Invalid request or access denied }
+        '401': { description: Authentication required }
+  /teams/{teamId}/simulate/{candidateId}:
+    get:
+      summary: Describe a hypothetical team addition without changing membership
+      parameters:
+        - { in: path, name: teamId, required: true, schema: { type: integer } }
+        - { in: path, name: candidateId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Pairwise similarities and per-block values; unavailable values are null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_members: { type: integer }
+                  comparable_members: { type: integer }
+                  candidate_comparable: { type: boolean }
+                  current_similarity: { type: number, nullable: true }
+                  candidate_similarity: { type: number, nullable: true }
+                  simulated_similarity: { type: number, nullable: true }
+                  difference: { type: number, nullable: true }
+                  block_similarities: { type: object, additionalProperties: { type: number, nullable: true } }
+        '400': { description: Invalid candidate, incomplete profile or access denied }
+        '401': { description: Authentication required }
+  /admin:
+    post:
+      summary: Company, team and invitation operations
+      description: Admin actions require the admin role; accept_invite requires a signed-in user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [create_company, create_team, add_member, create_invite, list_candidates, list_team_members, accept_invite]
+      responses:
+        '200': { description: Action result in data; invite responses include email delivery status when applicable }
+        '400': { description: Invalid action or authorization failure }
+        '401': { description: Authentication required }
+components:
+  securitySchemes:
+    apiKey: { type: apiKey, in: header, name: apikey }
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }

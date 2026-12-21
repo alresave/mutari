@@ -1,60 +1,69 @@
 # Mutari
 
-Psychological compatibility engine for teams and relationships.
+Mutari provides questionnaires and descriptive similarity comparisons for people and teams.
+The production web client uses Supabase Auth, Postgres and Edge Functions. Similarity
+results are experimental descriptions of answers, not validated predictions of performance,
+relationship outcomes or hiring suitability.
 
-## Features
+## Current application
 
-- 64 dimension compatibility model
-- pgvector similarity search
-- team fit analysis
-- relationship stability simulation
-- JWT authentication
-- OpenAPI / Swagger documentation
+- Production: https://mutari-iota.vercel.app
+- Supabase API contract: [docs/supabase-openapi.yaml](docs/supabase-openapi.yaml)
+- Questionnaire: 64 questions in eight blocks; every question must be answered explicitly.
+- Person matches: overall and per-block cosine similarities, from −100 to 100. A neutral
+  vector cannot be compared and returns a null score.
+- Team simulation: average pairwise similarity before and after hypothetically adding a
+  candidate, plus candidate-to-member block similarities. No membership is changed.
+- Teams, company invitations and administration use the caller's Supabase session and
+  database authorization checks.
 
-## Run locally
+Relationship outcome simulation is not implemented. The former Go prototype returns fixed
+values and must not be presented as a validated model.
 
-make setup
-make dev
+## Supabase deployment
 
-## API Docs
-
-http://localhost:8080/swagger/index.html
-
-## Demo
-
-http://localhost:8080/app/dashboard.html
-
-## Supabase migration
-
-The Supabase implementation lives in `supabase/` and uses Supabase Auth rather than the
-legacy custom JWT flow. Apply it to a linked project with:
+Link the intended project before running hosted commands and confirm the CLI target:
 
 ```sh
-supabase db push --include-seed
+supabase link --project-ref YOUR_PROJECT_REF
+supabase db push --remote --dry-run
+supabase db push --remote
 supabase functions deploy mcp
 supabase functions deploy teams
 supabase functions deploy admin
 ```
 
-The `mcp` Edge Function exposes `GET /questions`, `POST /answers`, and `GET /matches`.
-The `teams` function exposes the team analytics routes, and `admin` covers company and
-team administration. Authenticated requests use the Supabase access token; authorization
-is enforced again inside the database RPCs. The Go service is now legacy-only and is not
-used by the deployed web clients.
+For a new empty project, use `supabase db push --remote --include-seed`. The question
+migration refuses to overwrite questions when old answers or profiles exist; those answers
+must be handled explicitly because they refer to different text.
 
-Admins can create a company invite through the `admin` function (`action: "create_invite"`).
-The invited account accepts it with `action: "accept_invite"`; after completing the MCP
-questionnaire it becomes available as a candidate. Admin roster actions are
-`list_candidates`, `list_team_members`, and `add_member`.
+The browser loads the public URL and publishable key from `web/app/supabase-config.js`.
+Edge Functions read the default named keys from `SUPABASE_PUBLISHABLE_KEYS` and
+`SUPABASE_SECRET_KEYS`, supplied by Supabase. Never put a secret key in client code.
+Functions have gateway JWT verification disabled because requests use publishable keys;
+the functions validate user sessions and database RPCs enforce authorization.
 
-Set the project's URL and **anon** key in `web/app/supabase-config.js`. Both interfaces
-load that shared configuration. Those keys are designed to be public; never expose a
-Supabase service-role key in a browser file.
+Auth requires email confirmation. Set the production Site URL and allowed redirects in
+Supabase Auth, and configure custom SMTP before inviting or registering external users.
+The default Supabase SMTP is intended for limited testing with organization members.
 
-## Vercel
+## Testing
 
-The root `vercel.json` deploys `web/` as a static site; it does not build or deploy the
-legacy Go API. Import the repository in Vercel, leave the framework preset as **Other**,
-and deploy. The root URL redirects to `/app/index.html`; the dating experience is at
-`/dating/index.html`. `supabase-config.js` is deliberately sent with `no-store` so a
-configuration update is available immediately after deployment.
+```sh
+npm test
+deno check --config supabase/functions/deno.json supabase/functions/mcp/index.ts supabase/functions/teams/index.ts supabase/functions/admin/index.ts
+```
+
+`supabase/tests/match_engine.sql` and `supabase/tests/team_simulation.sql` are transaction-
+scoped integration checks for a disposable database with migrations and seed applied. They
+create temporary fixtures and roll back. Browser and real email delivery tests remain separate.
+
+## Vercel and legacy service
+
+`vercel.json` publishes `web/` as a static site. The root serves `/app/index.html` and the
+questionnaire is `/dating/index.html`.
+
+The Go service, `db/`, and `docs/swagger.*` are retained as a legacy prototype for reference.
+They are not used by the production web client, and their routes and Swagger specification
+are not the contract for the Supabase application. Avoid deploying the Go service as a
+replacement for the current backend. Existing data from the old system were test data.
