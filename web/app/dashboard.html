@@ -203,7 +203,7 @@ select {
                 </section>
 
                 <section class="glass-card p-6 bg-slate-900/40">
-                    <h3 class="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">Fit Analysis (AI Reasoning)</h3>
+                    <h3 class="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">Simulation details</h3>
                     <div id="reasoning" class="text-sm text-slate-300 leading-relaxed space-y-2">
                         <p class="text-slate-600 italic">Select a candidate to view AI analysis.</p>
                     </div>
@@ -213,22 +213,22 @@ select {
             <section class="glass-card p-8 border border-indigo-500/20 glow-indigo">
                 <div class="flex items-center justify-between mb-8 pb-4 border-b border-slate-800">
                     <h3 class="text-lg font-semibold text-white">Team Impact Simulation</h3>
-                    <span class="text-xs px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">Predictive Analytics</span>
+                    <span class="text-xs px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">Descriptive comparison</span>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-8 text-center">
                     <div class="p-4 rounded-xl bg-slate-900/50 border border-slate-800">
-                        <p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Current Team Score</p>
+                        <p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Current pair similarity</p>
                         <div id="teamScore" class="score-display text-slate-400">—</div>
                     </div>
 
                     <div class="p-4 rounded-xl bg-slate-900/50 border border-slate-800">
-                        <p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Simulated Score</p>
+                        <p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Simulated pair similarity</p>
                         <div id="candidateScore" class="score-display text-white">—</div>
                     </div>
 
                     <div class="p-4 rounded-xl bg-indigo-950/30 border border-indigo-500/20">
-                        <p class="text-xs font-bold text-indigo-400 uppercase tracking-widest mb-2">Net Impact</p>
+                        <p class="text-xs font-bold text-indigo-400 uppercase tracking-widest mb-2">Change in similarity</p>
                         <div id="impact" class="score-display text-indigo-400">—</div>
                     </div>
                 </div>
@@ -405,6 +405,7 @@ async function loadTeams() {
 }
 
 async function loadTeam(teamId) {
+    simulationRequest++;
     currentTeam = teamId;
     const teamName = teamMap[teamId] || teamId;
     // Breadcrumb superior actualizado
@@ -492,17 +493,10 @@ async function loadTeamInfoAndCandidates(teamId) {
 
         demoCandidates = matches; // Mantenido para demo mode si lo usas
 
-        // 1. Procesar info del equipo base (usando el "mejor" match como proxy)
-        const baseMatch = [...matches].sort((a,b) => (b.score||0) - (a.score||0))[0];
-        if (baseMatch.block_scores) teamVector = Object.values(baseMatch.block_scores).map(v => v / 100);
-        teamScoreGlobal = Math.round(baseMatch.score || 0);
-        
-        if (teamVector?.length) createRadar(teamVector); // Mostrar radar solo con equipo inicialmente
-        
-        document.getElementById("teamScore").innerText = teamScoreGlobal;
-        document.getElementById("teamArchetype").innerText = baseMatch.role || "Balanced Team";
+        document.getElementById("teamScore").innerText = "—";
+        document.getElementById("teamArchetype").innerText = "—";
+        document.getElementById("decisionSummaryContainer").classList.add("hidden");
 
-        // 2. Procesar y Renderizar Candidatos
         renderCandidatesList(matches);
 
     } catch (err) { console.error("Error loading info/candidates:", err); }
@@ -547,103 +541,20 @@ function getCandidateRowClass(type) {
 
 function renderCandidatesList(matches) {
     const container = document.getElementById("candidates");
-    container.innerHTML = "";
-
-    // Tu lógica de clasificación y ordenación original
-    let processedMatches = matches.map(c => ({
-        ...c,
-        type: classifyCandidate(c),
-        score: c.score || 0
-    }));
-
-    const typeOrder = { best: 4, strategic: 3, good: 2, neutral: 1, risky: 0 };
-    processedMatches.sort((a, b) => {
-        if (typeOrder[b.type] !== typeOrder[a.type]) return typeOrder[b.type] - typeOrder[a.type];
-        return b.score - a.score;
-    });
-
-    if (processedMatches.length === 0) return;
-
-    bestCandidate = processedMatches[0];
-    secondCandidateGlobal = processedMatches[1] || null;
-
-    // Agrupar restantes
-    const groups = { strategic: [], good: [], neutral: [], risky: [] };
-    processedMatches.slice(1).forEach(c => groups[c.type]?.push(c));
-
-    // Renderizar Top Recommendation Prominentemente (Transplantado visualmente)
-    renderTopRecommendation(bestCandidate, container);
-
-    // Renderizar Grupos (Transplantado visualmente)
-    ["strategic", "good", "neutral", "risky"].forEach(type => {
-        if (groups[type].length === 0) return;
-        
-        const header = document.createElement("div");
-        header.className = "text-xs font-bold text-slate-600 uppercase tracking-widest mt-6 mb-2 ml-1";
-        header.innerText = `${type} (${groups[type].length})`;
-        container.appendChild(header);
-
-        groups[type].forEach(c => renderCandidateRow(c, container));
-    });
-
-    // Auto-seleccionar el mejor
-    if (bestCandidate) {
-        setTimeout(() => {
-            const firstRow = container.querySelector('.candidate');
-            if (firstRow) firstRow.click();
-            updateDecisionSummary(bestCandidate);
-        }, 100);
+    container.replaceChildren();
+    for (const candidate of matches) {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "candidate flex justify-between items-center p-4 rounded-xl border border-slate-800 w-full text-left";
+        const name = document.createElement("span");
+        name.textContent = candidate.name || "Candidate";
+        const score = document.createElement("span");
+        score.className = "text-indigo-400";
+        score.textContent = typeof candidate.score === "number" ? `${candidate.score} / 100` : "Unavailable";
+        row.append(name, score);
+        setupCandidateClick(row, candidate);
+        container.appendChild(row);
     }
-}
-
-function renderTopRecommendation(candidate, container) {
-    const header = document.createElement("div");
-    header.className = "text-xs font-bold text-emerald-500 uppercase tracking-widest mb-2 ml-1";
-    header.innerText = "⭐ Top AI Recommendation";
-    container.appendChild(header);
-
-    const row = document.createElement("div");
-    row.className = getCandidateRowClass("best") + " shadow-lg shadow-emerald-500/5 glow-emerald active";
-    
-    // Usando Pravatar para fotos de demo consistentes
-    row.innerHTML = `
-        <div class="flex items-center gap-4">
-            <img src="${candidate.photo || 'https://i.pravatar.cc/40'}" class="w-11 h-11 rounded-full border-2 border-emerald-500/30">
-            <div>
-                <div class="flex items-center gap-2.5 mb-0.5">
-                    <div class="font-semibold text-white text-base">${candidate.name}</div>
-                    ${getBadge("best")}
-                </div>
-                <div class="text-xs text-emerald-300 font-medium">${candidate.role || candidate.suggested_role || "Candidate"}</div>
-            </div>
-        </div>
-        <div class="text-emerald-400 font-extrabold text-2xl tracking-tight">${candidate.score}%</div>
-    `;
-    
-    setupCandidateClick(row, candidate);
-    container.appendChild(row);
-}
-
-function renderCandidateRow(candidate, container) {
-    const row = document.createElement("div");
-    row.className = getCandidateRowClass(candidate.type);
-    
-    row.innerHTML = `
-        <div class="flex items-center gap-3">
-            <img src="${candidate.photo || 'https://i.pravatar.cc/40'}" class="w-10 h-10 rounded-full border border-slate-700">
-            <div>
-                <div class="flex items-center gap-2 mb-0.5">
-                    <div class="font-semibold text-slate-100">${candidate.name}</div>
-                    ${getBadge(candidate.type)}
-                </div>
-                <div class="text-xs text-slate-400">${candidate.role || candidate.suggested_role || ""}</div>
-            </div>
-        </div>
-        <div class="text-indigo-400 font-bold text-lg tracking-tight">${candidate.score}%</div>
-    `;
-    
-    setupCandidateClick(row, candidate);
-    container.appendChild(row);
 }
 
 function setupCandidateClick(row, candidate) {
@@ -656,32 +567,27 @@ function setupCandidateClick(row, candidate) {
 
 /* --- ✅ TU LÓGICA DE SELECCIÓN & AI REASONING (Transplantada Exactamente) --- */
 
+let simulationRequest = 0;
 async function loadCandidateFit(candidateId, candidateName) {
+    const request = ++simulationRequest;
+    for (const id of ["teamScore", "candidateScore", "impact"]) document.getElementById(id).innerText = "—";
+    document.getElementById("reasoning").textContent = "Loading simulation…";
     try {
-        const data = await fetchApi(`/teams/${currentTeam}/fit/${candidateId}`);
-        const candidateVector = Object.values(data.block_scores || {}).map(v => v / 100);
-        
-        createRadar(teamVector, candidateVector);
-
-        const candidateScore = data.score || 0;
-        const impact = candidateScore - teamScoreGlobal;
-
-        // Tus funciones buildSmartReasoning y buildComparisonInsight originales transplantadas
-        let reasoningHtml = buildSmartReasoning(data, candidateName);
-        reasoningHtml += buildComparisonInsight(data, candidateName);
-        
-        document.getElementById("reasoning").innerHTML = reasoningHtml;
-
-        // Actualizar UI de simulación con tus valores calculados
-        const scoreEl = document.getElementById("candidateScore");
-        const impactEl = document.getElementById("impact");
-        
-        scoreEl.innerText = candidateScore;
-        impactEl.innerText = (impact >= 0 ? "+" : "") + impact;
-        
-        // Tus estilos de impacto originales
-        impactEl.className = `score-display ${impact >= 0 ? 'text-emerald-400' : 'text-red-400'}`;
-    } catch (err) { console.error("Error loading candidate fit:", err); }
+        const data = await fetchApi(`/teams/${currentTeam}/simulate/${encodeURIComponent(candidateId)}`);
+        if (request !== simulationRequest) return;
+        const display = value => typeof value === "number" ? `${value > 0 ? "+" : ""}${value}` : "—";
+        document.getElementById("teamScore").innerText = display(data.current_similarity);
+        document.getElementById("candidateScore").innerText = display(data.simulated_similarity);
+        document.getElementById("impact").innerText = display(data.difference);
+        document.getElementById("reasoning").textContent = `${candidateName}: ${data.comparable_members} of ${data.total_members} team members have comparable profiles. This compares average pairwise answer-vector similarity (−100 to 100); it does not predict performance or recommend a hiring decision.`;
+        for (const [block, value] of Object.entries(data.block_similarities || {})) {
+            const line = document.createElement("p");
+            line.textContent = `${block}: ${typeof value === "number" ? `${value} / 100` : "Unavailable"}`;
+            document.getElementById("reasoning").appendChild(line);
+        }
+    } catch (err) {
+        if (request === simulationRequest) document.getElementById("reasoning").textContent = "Unable to run the simulation. Check the candidate and team profiles and try again.";
+    }
 }
 
 // Tus funciones de AI Reasoning originales transplantadas con HTML elegante

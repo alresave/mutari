@@ -1,5 +1,5 @@
 // Public browser configuration. Copy values from your Supabase project's API settings.
 window.MUTARI_SUPABASE_CONFIG = {
-  url: "https://wbfuymqkcximyiihatrk.supabase.co",
-  anonKey: "sb_publishable_sTB2-o1iShGfOQmoSl0Ziw_siVDMlCE",
+  url: "https://zbufjnwfrsymatviaeln.supabase.co",
+  anonKey: "sb_publishable_-aWrj1q2_SdPZNKvPSJ_iA_AMEwb22e",
 };

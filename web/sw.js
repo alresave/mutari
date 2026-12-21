@@ -1,4 +1,4 @@
-const CACHE = "mutari-shell-v1";
+const CACHE = "mutari-shell-v3";
 const APP_SHELL = ["/", "/app/index.html", "/app/login.html", "/app/supabase.js", "/manifest.webmanifest", "/icons/mutari.svg", "/pwa.js"];
 
 self.addEventListener("install", (event) => {

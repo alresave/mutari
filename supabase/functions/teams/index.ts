@@ -20,6 +20,7 @@ Deno.serve(async (request) => {
     else if (parts[1] === "gaps") result = await client.rpc("get_team_gaps", { target_team: teamId });
     else if (parts[1] === "hiring-profile") result = await client.rpc("get_team_hiring_profile", { target_team: teamId });
     else if (parts[1] === "fit" && parts[2]) result = await client.rpc("get_team_fit", { target_team: teamId, candidate: parts[2] });
+    else if (parts[1] === "simulate" && parts[2] && parts.length === 3 && request.method === "GET") result = await client.rpc("simulate_team_membership", { target_team: teamId, candidate: parts[2] });
     else return response({ error: "not found" }, 404);
   }
   return result.error ? response({ error: result.error.message }, 400) : response(parts.length ? result.data : { teams: result.data });

@@ -1,247 +1,50 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-
 <meta charset="UTF-8">
-
-<title>Mutari — Team Fit</title>
-
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mutari — Team simulation</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="/app/supabase-config.js"></script>
 <script src="/app/supabase.js"></script>
-
 </head>
-
-
 <body class="bg-gray-900 text-white min-h-screen">
-
-<div class="max-w-6xl mx-auto p-10">
-
-<h1 class="text-4xl font-bold mb-8">
-Mutari Team Compatibility Engine
-</h1>
-
-
-<div class="bg-gray-800 rounded-xl p-6 flex gap-4 mb-10">
-
-<input
-id="teamID"
-type="number"
-placeholder="Team ID"
-class="bg-gray-700 p-3 rounded w-40"
-/>
-
-<input
-id="userID"
-type="text"
-placeholder="Candidate User ID"
-class="bg-gray-700 p-3 rounded w-56"
-/>
-
-<button
-onclick="loadFit()"
-class="bg-blue-600 px-6 py-3 rounded hover:bg-blue-500"
->
-Analyze Candidate
-</button>
-
-</div>
-
-
-<div id="result" class="grid gap-6"></div>
-
-</div>
-
-
+<main class="max-w-3xl mx-auto p-6">
+  <h1 class="text-3xl font-bold mb-4">Team membership simulation</h1>
+  <p class="text-gray-400 mb-6">Compare average answer-vector similarity before and after adding a person. This does not change the team or predict performance.</p>
+  <form id="simulationForm" class="bg-gray-800 rounded-xl p-6 grid gap-4">
+    <label>Team ID <input id="teamID" type="number" min="1" required class="block bg-gray-700 p-3 rounded w-full mt-1"></label>
+    <label>Candidate user ID <input id="userID" type="text" required class="block bg-gray-700 p-3 rounded w-full mt-1"></label>
+    <button class="bg-blue-600 px-6 py-3 rounded hover:bg-blue-500">Simulate</button>
+  </form>
+  <div id="result" class="mt-6 bg-gray-800 rounded-xl p-6 hidden" role="status" aria-live="polite"></div>
+</main>
 <script>
-
-async function loadFit(){
-
-const teamID=document.getElementById("teamID").value
-const userID=document.getElementById("userID").value
-
-const res=await Mutari.teams(`/${teamID}/fit/${userID}`)
-
-const data=await res.json()
-
-console.log(data)
-
-renderResults(data ? [data] : [])
-
-}
-
-
-function renderResults(matches){
-
-const container=document.getElementById("result")
-
-container.innerHTML=""
-
-matches.forEach(c=>{
-
-const card=document.createElement("div")
-
-card.className="bg-gray-800 rounded-xl p-6 flex gap-6"
-
-card.innerHTML=`
-
-<img src="${c.photo}" class="w-24 h-24 rounded-full">
-
-<div class="flex-1">
-
-<h2 class="text-xl font-semibold">${c.name}</h2>
-
-<div class="text-green-400 text-lg font-bold mt-1">
-Score: ${c.score}
-</div>
-
-<div class="text-blue-400 text-sm mt-1">
-Role Fit: ${c.role}
-</div>
-
-
-<div class="grid grid-cols-2 gap-4 mt-4">
-
-<div>
-
-<div class="text-gray-400 text-sm">
-Top Alignment
-</div>
-
-<div class="font-semibold">
-${c.top_block}
-</div>
-
-</div>
-
-
-<div>
-
-<div class="text-gray-400 text-sm">
-Secondary Alignment
-</div>
-
-<div class="font-semibold">
-${c.secondary_alignment}
-</div>
-
-</div>
-
-
-<div>
-
-<div class="text-gray-400 text-sm">
-Compatibility Type
-</div>
-
-<div class="font-semibold">
-${c.compatibility_type}
-</div>
-
-</div>
-
-
-<div>
-
-<div class="text-gray-400 text-sm">
-Relationship Stability
-</div>
-
-<div class="font-semibold">
-${c.relationship_stability}
-</div>
-
-</div>
-
-</div>
-
-
-<div class="mt-4">
-
-<div class="text-yellow-400 text-sm">
-Potential Friction
-</div>
-
-<div class="text-gray-300">
-${c.potential_friction}
-</div>
-
-</div>
-
-
-<div class="mt-4 text-gray-400 text-sm">
-${c.compatibility_summary}
-</div>
-
-
-<div class="mt-6">
-
-<div class="text-gray-400 text-sm mb-2">
-Psychological Block Scores
-</div>
-
-<div class="grid grid-cols-4 gap-4">
-
-${renderBlocks(c.block_scores)}
-
-</div>
-
-</div>
-
-</div>
-
-`
-
-container.appendChild(card)
-
-})
-
-}
-
-
-function renderBlocks(blocks){
-
-let html=""
-
-for(const key in blocks){
-
-const score=blocks[key]
-
-html+=`
-
-<div>
-
-<div class="text-gray-400 text-xs mb-1">
-${key}
-</div>
-
-<div class="bg-gray-700 rounded h-3 w-full">
-
-<div
-class="bg-green-500 h-3 rounded"
-style="width:${score}%"
-></div>
-
-</div>
-
-<div class="text-xs mt-1">
-${score}
-</div>
-
-</div>
-
-`
-
-}
-
-return html
-
-}
-
+const form = document.getElementById('simulationForm');
+const result = document.getElementById('result');
+const show = value => typeof value === 'number' ? `${value} / 100` : 'Unavailable';
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const team = document.getElementById('teamID').value;
+  const candidate = document.getElementById('userID').value.trim();
+  result.classList.remove('hidden');
+  result.textContent = 'Running simulation…';
+  try {
+    const response = await Mutari.teams(`/${encodeURIComponent(team)}/simulate/${encodeURIComponent(candidate)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Unable to run simulation');
+    result.replaceChildren();
+    const lines = [
+      `Current average: ${show(data.current_similarity)}`,
+      `Simulated average: ${show(data.simulated_similarity)}`,
+      `Difference: ${typeof data.difference === 'number' ? `${data.difference} points` : 'Unavailable'}`,
+      `Comparable team members: ${data.comparable_members} of ${data.total_members}`,
+      'Values range from −100 to 100. An unavailable value means there are not enough comparable profiles.'
+    ];
+    for (const [block, value] of Object.entries(data.block_similarities || {})) lines.push(`${block}: ${show(value)}`);
+    for (const text of lines) { const p = document.createElement('p'); p.className = 'mb-2'; p.textContent = text; result.appendChild(p); }
+  } catch (error) { result.textContent = error.message || 'Unable to run simulation.'; }
+});
 </script>
-
-
 </body>
-
 </html>

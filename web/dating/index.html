@@ -37,12 +37,17 @@ Toggle
 <!-- TEST -->
 <div id="testSection">
 
+<p class="mb-4 text-sm text-slate-500 dark:text-slate-400">Choose an answer for every question. Select 0.5 if your answer is neutral.</p>
+<p id="answerProgress" class="mb-6 text-sm text-slate-500 dark:text-slate-400" aria-live="polite">Loading questions…</p>
 <form id="testForm" class="space-y-10"></form>
 
 <div class="text-center mt-10">
 
+<p id="answerError" class="mb-4 text-sm text-red-600 dark:text-red-400" role="alert"></p>
 <button
+id="submitAnswersButton"
 onclick="submitAnswers()"
+disabled
 class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-8 py-3 rounded-lg shadow"
 >
 Submit
@@ -67,6 +72,7 @@ Your Top Matches
 
 <script src="/app/supabase-config.js"></script>
 <script src="/dating/supabase.js"></script>
+<script src="/app/matches-ui.js"></script>
 <script>
 
 let user
@@ -90,7 +96,9 @@ return
 
 }
 
+if (!res.ok) throw new Error("Unable to load questions. Please refresh the page.")
 const data = await res.json()
+if (!Array.isArray(data.questions) || data.questions.length !== 64) throw new Error("The questionnaire is unavailable. Please try again later.")
 
 questions=data.questions.map(q => ({ ...q, block:q.block_id, block_name:q.mcp_blocks?.name || `Block ${q.block_id}`, question:q.question_text }))
 
@@ -116,149 +124,81 @@ form.appendChild(block)
 
 }
 
-const container=document.createElement("div")
+const container=document.createElement("fieldset")
 
 container.className="bg-white dark:bg-slate-800 p-6 rounded-xl shadow"
 
 container.innerHTML=`
 
-<div class="mb-4 font-medium">
+<legend class="mb-4 font-medium">
 ${q.question}
-</div>
+</legend>
 
 <div class="flex justify-between text-sm text-slate-500 mb-2">
 <span>Strongly Disagree</span>
 <span>Strongly Agree</span>
 </div>
 
-<input
-type="range"
-min="0.1"
-max="1"
-step="0.1"
-value="0.5"
-id="q_${q.id}"
-class="w-full accent-indigo-600"
->
-
-<div class="text-center mt-2 text-sm text-slate-500">
-Value: <span id="v_${q.id}">0.5</span>
+<div class="flex flex-wrap gap-x-4 gap-y-3" aria-label="Answer">
+${Array.from({length: 11}, (_, i) => `<label class="inline-flex items-center gap-1 text-sm"><input type="radio" name="q_${q.id}" value="${(i / 10).toFixed(1)}" class="accent-indigo-600">${(i / 10).toFixed(1)}${i === 5 ? ' (Neutral)' : ''}</label>`).join('')}
 </div>
 
 `
 
 form.appendChild(container)
 
-const slider=container.querySelector(`#q_${q.id}`)
-const label=container.querySelector(`#v_${q.id}`)
-
-slider.addEventListener("input",()=>{
-label.innerText=slider.value
-})
+container.addEventListener("change", updateProgress)
 
 })
 
+updateProgress()
+document.getElementById("submitAnswersButton").disabled = false
+}
+
+function updateProgress(){
+const answered = questions.filter(q => document.querySelector(`input[name="q_${q.id}"]:checked`)).length
+document.getElementById("answerProgress").textContent = `${answered} of ${questions.length} questions answered`
+document.getElementById("answerError").textContent = ""
 }
 
 async function submitAnswers(){
 
-const answers=[]
-
-questions.forEach(q=>{
-
-const slider=document.getElementById(`q_${q.id}`)
-
-answers.push({
-
-question_id:q.id,
-block:q.block,
-value:parseFloat(slider.value)
-
-})
-
-})
-
-const res = await Mutari.mcp("/answers", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ answers }) })
-if(!res.ok){ alert((await res.json()).error || "Unable to save answers"); return }
-
-loadMatches()
+const missing = questions.filter(q => !document.querySelector(`input[name="q_${q.id}"]:checked`))
+if (!questions.length || missing.length) {
+  document.getElementById("answerError").textContent = `Please answer all questions. ${missing.length} remaining.`
+  if (missing.length) document.querySelector(`input[name="q_${missing[0].id}"]`).focus()
+  return
+}
+const answers = questions.map(q => ({ question_id: q.id, value: Number(document.querySelector(`input[name="q_${q.id}"]:checked`).value) }))
+const button = document.getElementById("submitAnswersButton")
+button.disabled = true
+try {
+  const res = await Mutari.mcp("/answers", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ answers }) })
+  if(res.status === 401){ window.location = "/dating/login.html"; return }
+  if(!res.ok) throw new Error((await res.json()).error || "Unable to save answers")
+  await loadMatches()
+} catch (error) {
+  document.getElementById("answerError").textContent = error.message || "Unable to save answers. Please try again."
+} finally {
+  button.disabled = false
+}
 
 }
 
 async function loadMatches(){
-
-const res=await Mutari.mcp("/matches")
-
-const data=await res.json()
-
-document.getElementById("testSection").classList.add("hidden")
-document.getElementById("matchesSection").classList.remove("hidden")
-
-const container=document.getElementById("matchesContainer")
-
-container.innerHTML=""
-
-data.matches.forEach(m=>{
-
-const card=document.createElement("div")
-
-card.className="bg-white dark:bg-slate-800 p-6 rounded-xl shadow"
-
-card.innerHTML=`
-
-<div class="flex justify-between items-center mb-4">
-
-<div class="text-2xl font-bold">
-${m.score}%
-</div>
-
-<div class="text-sm text-indigo-500">
-${m.compatibility_type}
-</div>
-
-</div>
-
-<div class="mb-3">
-
-<div class="text-sm text-slate-500">
-Best Alignment
-</div>
-
-<div class="font-semibold">
-${m.top_block}
-</div>
-
-</div>
-
-<div class="mb-3">
-
-<div class="text-sm text-slate-500">
-Relationship Stability
-</div>
-
-<div class="font-semibold">
-${m.relationship_stability}
-</div>
-
-</div>
-
-<div class="text-sm text-slate-400">
-⚠ ${m.potential_friction}
-</div>
-
-`
-
-container.appendChild(card)
-
-})
-
+  document.getElementById("testSection").classList.add("hidden")
+  document.getElementById("matchesSection").classList.remove("hidden")
+  const status = await MutariMatches.load(document.getElementById("matchesContainer"))
+  if (status === "unauthorized") window.location = "/dating/login.html"
 }
 
 Mutari.session().then(current => {
 if(!current){ window.location="/dating/login.html"; return }
 user=current.user
-loadQuestions()
-}).catch(() => window.location="/dating/login.html")
+return loadQuestions()
+}).catch(error => {
+document.getElementById("answerProgress").textContent = error.message || "Unable to load questions. Please refresh the page."
+})
 
 </script>
 

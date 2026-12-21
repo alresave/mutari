@@ -5,9 +5,9 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "supabase_url", "value": "https://wbfuymqkcximyiihatrk.supabase.co" },
+    { "key": "supabase_url", "value": "https://zbufjnwfrsymatviaeln.supabase.co" },
     { "key": "functions_url", "value": "{{supabase_url}}/functions/v1" },
-    { "key": "anon_key", "value": "sb_publishable_sTB2-o1iShGfOQmoSl0Ziw_siVDMlCE" },
+    { "key": "anon_key", "value": "sb_publishable_-aWrj1q2_SdPZNKvPSJ_iA_AMEwb22e" },
     { "key": "email", "value": "" },
     { "key": "password", "value": "" },
     { "key": "name", "value": "" },

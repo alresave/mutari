@@ -9,14 +9,70 @@ insert into public.mcp_blocks (id, name, description) values
   (8, 'Team Positioning', 'Role and contribution within a team')
 on conflict (id) do update set name = excluded.name, description = excluded.description;
 
-insert into public.mcp_questions (block_id, dimension_index, question_text, scale)
-select
-  block_id,
-  dimension_index,
-  format('I demonstrate %s consistently in my work.', lower(block_name)),
-  '0-1'
-from (
-  select b.id as block_id, b.name as block_name, ((b.id - 1) * 8) + item as dimension_index
-  from public.mcp_blocks b cross join generate_series(0, 7) as item
-) dimensions
-on conflict (dimension_index) do nothing;
+insert into public.mcp_questions (block_id, dimension_index, question_text, scale) values
+  (1, 0, 'I take ownership of problems beyond my formal responsibilities.', '0-1'),
+  (1, 1, 'I consistently push tasks to completion without external pressure.', '0-1'),
+  (1, 2, 'I feel responsible for the overall success of my team.', '0-1'),
+  (1, 3, 'I proactively identify and solve inefficiencies.', '0-1'),
+  (1, 4, 'I perform well in high-performance environments.', '0-1'),
+  (1, 5, 'I hold myself accountable for outcomes, not just effort.', '0-1'),
+  (1, 6, 'I maintain high standards even under pressure.', '0-1'),
+  (1, 7, 'I naturally step up when leadership is needed.', '0-1'),
+  (2, 8, 'I prefer structured approaches when solving problems.', '0-1'),
+  (2, 9, 'I rely on data and evidence when making decisions.', '0-1'),
+  (2, 10, 'I break complex problems into smaller parts.', '0-1'),
+  (2, 11, 'I enjoy analyzing systems and patterns.', '0-1'),
+  (2, 12, 'I can quickly understand abstract concepts.', '0-1'),
+  (2, 13, 'I consider multiple perspectives before deciding.', '0-1'),
+  (2, 14, 'I prefer logical consistency over intuition.', '0-1'),
+  (2, 15, 'I adapt my thinking based on new information.', '0-1'),
+  (3, 16, 'Integrity is more important than short-term results.', '0-1'),
+  (3, 17, 'I value accountability in team environments.', '0-1'),
+  (3, 18, 'I prefer clear expectations and responsibilities.', '0-1'),
+  (3, 19, 'I prioritize long-term impact over quick wins.', '0-1'),
+  (3, 20, 'I value transparency in communication.', '0-1'),
+  (3, 21, 'I believe reliability is critical in teams.', '0-1'),
+  (3, 22, 'I respect structured processes and standards.', '0-1'),
+  (3, 23, 'I align my work with organizational goals.', '0-1'),
+  (4, 24, 'I remain calm under pressure.', '0-1'),
+  (4, 25, 'I recover quickly from setbacks.', '0-1'),
+  (4, 26, 'I handle criticism constructively.', '0-1'),
+  (4, 27, 'I maintain focus during stressful situations.', '0-1'),
+  (4, 28, 'I can manage frustration without affecting others.', '0-1'),
+  (4, 29, 'I stay composed in uncertain environments.', '0-1'),
+  (4, 30, 'I regulate my emotions in professional settings.', '0-1'),
+  (4, 31, 'I maintain productivity during difficult periods.', '0-1'),
+  (5, 32, 'I actively seek opportunities to learn new skills.', '0-1'),
+  (5, 33, 'I adapt quickly to new tools or processes.', '0-1'),
+  (5, 34, 'I learn effectively from mistakes.', '0-1'),
+  (5, 35, 'I enjoy experimenting with new approaches.', '0-1'),
+  (5, 36, 'I integrate feedback quickly into my work.', '0-1'),
+  (5, 37, 'I stay updated with new knowledge in my field.', '0-1'),
+  (5, 38, 'I am comfortable working outside my expertise.', '0-1'),
+  (5, 39, 'I continuously improve my performance.', '0-1'),
+  (6, 40, 'I build trust easily with colleagues.', '0-1'),
+  (6, 41, 'I actively support the success of others.', '0-1'),
+  (6, 42, 'I communicate openly in team settings.', '0-1'),
+  (6, 43, 'I value deep collaboration over individual work.', '0-1'),
+  (6, 44, 'I help resolve conflicts within teams.', '0-1'),
+  (6, 45, 'I share knowledge proactively.', '0-1'),
+  (6, 46, 'I enjoy mentoring others.', '0-1'),
+  (6, 47, 'I adapt my communication style to different people.', '0-1'),
+  (7, 48, 'I work effectively under tight deadlines.', '0-1'),
+  (7, 49, 'I manage multiple priorities efficiently.', '0-1'),
+  (7, 50, 'I prefer structured workflows.', '0-1'),
+  (7, 51, 'I maintain consistent productivity.', '0-1'),
+  (7, 52, 'I am comfortable in fast-paced environments.', '0-1'),
+  (7, 53, 'I organize my work systematically.', '0-1'),
+  (7, 54, 'I balance speed with quality.', '0-1'),
+  (7, 55, 'I adapt to changing priorities quickly.', '0-1'),
+  (8, 56, 'I naturally take leadership in group settings.', '0-1'),
+  (8, 57, 'I help coordinate team efforts.', '0-1'),
+  (8, 58, 'I see how individual work connects to team goals.', '0-1'),
+  (8, 59, 'I support alignment within teams.', '0-1'),
+  (8, 60, 'I clarify roles and responsibilities when needed.', '0-1'),
+  (8, 61, 'I contribute to team cohesion.', '0-1'),
+  (8, 62, 'I help others stay aligned with objectives.', '0-1'),
+  (8, 63, 'I understand my role within a broader system.', '0-1')
+on conflict (dimension_index) do update
+set block_id = excluded.block_id, question_text = excluded.question_text, scale = excluded.scale;
