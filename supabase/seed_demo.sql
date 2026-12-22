@@ -1,4 +1,4 @@
--- Optional fictional fixtures adapted from db/seed_demo.sql for Supabase.
+-- Optional fictional fixtures adapted from the legacy mutari-go demo data.
 -- Run only against a disposable or explicitly chosen demo environment.
 -- No passwords or sign-in identities are created for these synthetic users.
 -- The load is atomic and deliberately refuses to run twice or reuse existing users.

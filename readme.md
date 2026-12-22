@@ -37,8 +37,7 @@ For a new empty project, use `supabase db push --remote --include-seed`. The que
 migration refuses to overwrite questions when old answers or profiles exist; those answers
 must be handled explicitly because they refer to different text.
 
-Optional fictional team fixtures are in `supabase/seed_demo.sql`; the older
-`db/seed_demo.sql` targets the legacy Go database and must not be run on Supabase.
+Optional fictional team fixtures for Supabase are in `supabase/seed_demo.sql`.
 Apply the optional fixtures only to an explicitly selected demo environment after the
 migrations. They create 50 synthetic, non-login Auth users with complete questionnaire
 answers, five companies and seven teams. They do not attach an existing administrator
@@ -69,7 +68,7 @@ deno check --config supabase/functions/deno.json supabase/functions/mcp/index.ts
 scoped integration checks for a disposable database with migrations and seed applied. They
 create temporary fixtures and roll back. Browser and real email delivery tests remain separate.
 
-## Vercel and legacy service
+## Vercel and Go service
 
 The Angular application lives in `src/`. Run `npm ci` and `npm run build` to produce
 `dist/mutari-web/browser`, which `vercel.json` serves with SPA route fallback. Previous
@@ -77,7 +76,6 @@ The Angular application lives in `src/`. Run `npm ci` and `npm run build` to pro
 static client remains in `web/` for reference. Apply the public demo analysis migration
 before publishing the Angular client; the enhanced demo depends on that RPC.
 
-The Go service, `db/`, and `docs/swagger.*` are retained as a legacy prototype for reference.
-They are not used by the production web client, and their routes and Swagger specification
-are not the contract for the Supabase application. Avoid deploying the Go service as a
-replacement for the current backend. Existing data from the old system were test data.
+The legacy Go service is maintained separately at https://github.com/alresave/mutari-go.
+It uses a different database schema, authentication and API contract and is not the backend
+for the production Angular application.
