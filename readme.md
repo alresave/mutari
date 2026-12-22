@@ -37,6 +37,17 @@ For a new empty project, use `supabase db push --remote --include-seed`. The que
 migration refuses to overwrite questions when old answers or profiles exist; those answers
 must be handled explicitly because they refer to different text.
 
+Optional fictional team fixtures are in `supabase/seed_demo.sql`; the older
+`db/seed_demo.sql` targets the legacy Go database and must not be run on Supabase.
+Apply the optional fixtures only to an explicitly selected demo environment after the
+migrations. They create 50 synthetic, non-login Auth users with complete questionnaire
+answers, five companies and seven teams. They do not attach an existing administrator
+to the demo company. The script aborts if its fixture users or NovaTech company already
+exist and does not delete existing data. A permitted account must belong to NovaTech
+to view its teams; configure access separately through the normal admin/invitation flow.
+The landing page's public demonstration uses `get_public_demo()`, which returns only
+aggregated values and a candidate from the explicitly marked synthetic fixtures.
+
 The browser loads the public URL and publishable key from `web/app/supabase-config.js`.
 Edge Functions read the default named keys from `SUPABASE_PUBLISHABLE_KEYS` and
 `SUPABASE_SECRET_KEYS`, supplied by Supabase. Never put a secret key in client code.

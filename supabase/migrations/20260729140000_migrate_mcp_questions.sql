@@ -5,6 +5,18 @@ do $$ begin
   end if;
 end $$;
 
+-- A fresh database has not run the optional seed yet.
+insert into public.mcp_blocks (id, name, description) values
+  (1, 'Execution Drive', 'Initiative, accountability, and delivery focus'),
+  (2, 'Cognitive Processing', 'Thinking, analysis, and decision-making style'),
+  (3, 'Professional Values', 'Professional principles and motivations'),
+  (4, 'Emotional Resilience', 'Response to pressure and setbacks'),
+  (5, 'Learning Velocity', 'Learning and adaptability'),
+  (6, 'Collaboration Depth', 'Teamwork and communication'),
+  (7, 'Operational Rhythm', 'Pace, structure, and execution'),
+  (8, 'Team Positioning', 'Role and contribution within a team')
+on conflict (id) do nothing;
+
 insert into public.mcp_questions (block_id, dimension_index, question_text, scale) values
   (1, 0, 'I take ownership of problems beyond my formal responsibilities.', '0-1'),
   (1, 1, 'I consistently push tasks to completion without external pressure.', '0-1'),

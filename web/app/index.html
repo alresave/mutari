@@ -74,9 +74,9 @@
     <section id="demo" class="py-16 px-6 relative">
         <div class="max-w-7xl mx-auto overflow-visible">
             <div class="text-center mb-16 space-y-3">
-                <h2 class="text-sm font-bold text-slate-500 uppercase tracking-widest">Inteligencia Visual en Tiempo Real</h2>
+                <h2 class="text-sm font-bold text-slate-500 uppercase tracking-widest">Demostración interactiva</h2>
                 <p class="text-4xl md:text-5xl font-extrabold text-white tracking-tight">Decisiones basadas en datos, no en corazonadas.</p>
-                <p class="text-xs text-emerald-500 mt-2">Conectado a <span class="font-mono">Supabase</span></p>
+                <p class="text-xs text-emerald-500 mt-2">Datos ficticios de ejemplo</p>
             </div>
             
             <div class="p-6 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl relative overflow-hidden">
@@ -90,18 +90,18 @@
                 <div class="flex flex-col lg:flex-row gap-8 relative z-10">
                     <div class="flex-1 space-y-6 overflow-hidden">
                         <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pb-4 border-b border-slate-800">
-                            <div class="text-lg font-semibold text-white">Live Compatibility Analysis</div>
-                            <div class="text-sm px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-400">Team: <span id="demoTeamName" class="text-indigo-400 font-semibold">—</span></div>
+                            <div class="text-lg font-semibold text-white">Promedio de respuestas del equipo</div>
+                            <div class="text-sm px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-400">Equipo: <span id="demoTeamName" class="text-indigo-400 font-semibold">—</span></div>
                         </div>
                         <div class="aspect-[2/1] relative pt-4"><canvas id="radarChartDemo"></canvas></div>
                         <div class="grid grid-cols-2 gap-4 text-center pt-4 border-t border-slate-800">
-                            <div class="p-4 rounded-xl bg-slate-950/50 border border-slate-800"><p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Current Team Score</p><div id="teamScoreDemo" class="text-4xl font-extrabold text-white leading-none tracking-tight">—</div></div>
-                            <div class="p-4 rounded-xl bg-slate-950/50 border border-slate-800"><p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">AI Archetype</p><div id="teamArchetypeDemo" class="text-2xl font-bold text-indigo-400 leading-tight">—</div></div>
+                            <div class="p-4 rounded-xl bg-slate-950/50 border border-slate-800"><p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Similitud del candidato</p><div id="teamScoreDemo" class="text-4xl font-extrabold text-white leading-none tracking-tight">—</div></div>
+                            <div class="p-4 rounded-xl bg-slate-950/50 border border-slate-800"><p class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Miembros de ejemplo</p><div id="teamArchetypeDemo" class="text-2xl font-bold text-indigo-400 leading-tight">—</div></div>
                         </div>
                     </div>
 
                     <div class="w-full lg:w-80 flex-shrink-0">
-                        <div class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-4 ml-1">Top Recommendation</div>
+                        <div class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-4 ml-1">Candidato de ejemplo</div>
                         <div id="bestCandidateCardDemo" class="p-6 rounded-2xl bg-slate-800/50 border border-slate-700 space-y-5 flex flex-col items-center text-center"></div>
                     </div>
                 </div>
@@ -129,77 +129,28 @@ const labels = ["Execution Drive", "Cognitive Processing", "Professional Values"
 
 const COLORS = { indigo: '#6366f1', indigoDark: 'rgba(99, 102, 241, 0.15)', emerald: '#10b981', slate: '#475569', grid: '#1e293b' };
 
-// Iniciar Demo Viewer al cargar
+// Only synthetic demo fixtures are returned by this public endpoint.
 async function initDemo() {
-    const session = await Mutari.session();
-    if (!session) {
-        handleDemoError("Inicia sesión para ver los datos de tu organización.");
-        return;
-    }
-
     try {
-        const teamsRes = await Mutari.teams("/");
-        
-        if (!teamsRes.ok) {
-            const errorData = await teamsRes.json().catch(() => ({}));
-            // Blindaje específico para error de Auth (401/403)
-            if (teamsRes.status === 401 || teamsRes.status === 403) {
-                throw new Error(`Authentication failed (HTTP ${teamsRes.status}): ${errorData.error || 'No message'}`);
-            }
-            throw new Error(`HTTP Error: ${teamsRes.status}. Message: ${errorData.error || 'No message'}`);
-        }
-        
-        const teamsData = await teamsRes.json();
-        const teams = Array.isArray(teamsData) ? teamsData : teamsData.teams;
-
-        if (teams && teams.length > 0) {
-            loadDemoTeamData(teams[0].id, teams[0].name);
-        } else {
-            handleDemoError("Connected to backend, but no teams were found.");
-        }
-    } catch (err) {
-        handleDemoError(err.message);
-    }
-}
-
-async function loadDemoTeamData(teamId, teamName) {
-    document.getElementById("demoTeamName").innerText = teamName;
-    console.log(`[Mutari Landing] Cargando compatibilidad para equipo: ${teamId}`);
-    
-    try {
-        const matchesRes = await Mutari.teams(`/${teamId}/matches`);
-        if (!matchesRes.ok) {
-             if (matchesRes.status === 401 || matchesRes.status === 403) {
-                 throw new Error(`Authentication expired during data load (HTTP ${matchesRes.status}).`);
-             }
-             throw new Error(`HTTP Error: ${matchesRes.status}`);
-        }
-        
-        const matchesData = await matchesRes.json();
-        let matches = Array.isArray(matchesData) ? matchesData : (matchesData.matches || matchesData.data || []);
-
-        if (!matches || matches.length === 0) {
-            handleDemoError("Team exists, but no candidate compatibility data available.");
-            return;
-        }
-
-        // Lógica original transplantada
-        const baseMatch = [...matches].sort((a,b) => (b.score||0) - (a.score||0))[0];
-        const teamVector = Object.values(baseMatch.block_scores || {}).map(v => v / 100);
-        const teamScore = Math.round(baseMatch.score || 0);
-
-        renderDemoRadar(teamVector);
-        document.getElementById("teamScoreDemo").innerText = teamScore;
-        document.getElementById("teamArchetypeDemo").innerText = baseMatch.role || "Balanced Team";
-        renderBestCandidateDemo(baseMatch);
-
-        // Ocultar loading state suavemente
-        const loadingEl = document.getElementById("demoLoading");
-        loadingEl.style.opacity = '0';
-        setTimeout(() => loadingEl.classList.add('hidden'), 500);
-
-    } catch (err) {
-        handleDemoError(`Data Load Error: ${err.message}`);
+        const config = window.MUTARI_SUPABASE_CONFIG;
+        const response = await fetch(`${config.url}/rest/v1/rpc/get_public_demo`, {
+            method: "POST",
+            headers: { "apikey": config.anonKey, "Authorization": `Bearer ${config.anonKey}`, "Content-Type": "application/json" },
+            body: "{}"
+        });
+        if (!response.ok) throw new Error(`No se pudo cargar la demo (HTTP ${response.status}).`);
+        const data = await response.json();
+        if (!data || !data.candidate || !data.block_averages) throw new Error("Los datos de ejemplo aún no están disponibles.");
+        document.getElementById("demoTeamName").textContent = data.team_name;
+        document.getElementById("teamScoreDemo").textContent = `${data.candidate.score}%`;
+        document.getElementById("teamArchetypeDemo").textContent = data.member_count;
+        renderDemoRadar(labels.map(label => (data.block_averages[label] ?? 0) / 100));
+        renderBestCandidateDemo(data.candidate);
+        const loading = document.getElementById("demoLoading");
+        loading.style.opacity = "0";
+        setTimeout(() => loading.classList.add("hidden"), 500);
+    } catch (error) {
+        handleDemoError(error.message);
     }
 }
 
@@ -212,7 +163,7 @@ function handleDemoError(message) {
 
     if (spinner) spinner.classList.add('hidden');
     
-    msgEl.innerText = "Demo Connection Failed";
+    msgEl.innerText = "No se pudo cargar la demo";
     msgEl.classList.remove('animate-pulse');
     msgEl.classList.add('text-red-500', 'font-bold');
     
@@ -234,8 +185,21 @@ function renderDemoRadar(teamData) {
 /* --- ✅ LÓGICA DE RENDERIZADO DE CANDIDATO (Transplantada visualmente) --- */
 function renderBestCandidateDemo(candidate) {
     const container = document.getElementById("bestCandidateCardDemo");
-    const topBlock = candidate.top_block || "N/A";
-    container.innerHTML = `<div class="relative flex-shrink-0 mb-4"><img src="${candidate.photo || 'https://i.pravatar.cc/96'}" class="w-24 h-24 rounded-full border-4 border-emerald-500/30 mx-auto shadow-xl"><span class="absolute -bottom-2 -right-2 bg-emerald-500 text-white text-xs font-bold px-3 py-1 rounded-full shadow-lg">✓ BEST FIT</span></div><div class="w-full text-center flex-1"><h4 class="text-2xl font-bold text-white tracking-tight leading-tight">${candidate.name}</h4><p class="text-sm text-emerald-300 font-medium">${candidate.role || "Candidate"}</p></div><div class="w-full text-4xl font-extrabold text-emerald-400 py-2 border-y border-slate-700/50 leading-none tracking-tight">${candidate.score}%</div><div class="w-full space-y-2 text-left pt-2"><p class="text-xs text-slate-500 font-bold uppercase tracking-widest">Core Capability</p><div class="p-3 rounded-lg bg-slate-900 border border-slate-700 hover:border-emerald-500/50 transition-colors"><div class="flex items-center justify-between gap-3"><span class="text-sm font-semibold text-white truncate">${topBlock}</span><span class="text-xl font-mono font-bold text-emerald-400 flex-shrink-0">${candidate.block_scores?.[topBlock] || '—'}%</span></div></div></div>`;
+    container.replaceChildren();
+    const image = document.createElement("img");
+    image.src = candidate.photo;
+    image.alt = "";
+    image.className = "w-24 h-24 rounded-full border-4 border-emerald-500/30 mx-auto shadow-xl";
+    const name = document.createElement("h4");
+    name.className = "text-2xl font-bold text-white";
+    name.textContent = candidate.name;
+    const description = document.createElement("p");
+    description.className = "text-sm text-emerald-300";
+    description.textContent = "Perfil ficticio · similitud con el equipo";
+    const score = document.createElement("div");
+    score.className = "w-full text-4xl font-extrabold text-emerald-400 py-2 border-y border-slate-700/50";
+    score.textContent = `${candidate.score}%`;
+    container.append(image, name, description, score);
 }
 
 // Iniciar al cargar el DOM
