@@ -7,7 +7,7 @@
     "doc": "docs"
   },
   "scripts": {
-    "test": "deno test --no-config supabase/functions/admin/handler_test.ts",
+    "test": "deno test --no-config supabase/functions/admin/handler_test.ts src/app/pages/questionnaire-validation_test.ts",
     "build": "ng build --configuration production",
     "start": "ng serve"
   },

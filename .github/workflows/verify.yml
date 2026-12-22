@@ -27,7 +27,7 @@ jobs:
           deno check --config supabase/functions/deno.json supabase/functions/teams/index.ts
           deno check --config supabase/functions/deno.json supabase/functions/admin/index.ts
       - name: Run Edge Function tests
-        run: deno test --no-config supabase/functions/admin/handler_test.ts
+        run: deno test --no-config supabase/functions/admin/handler_test.ts src/app/pages/questionnaire-validation_test.ts
 
   web-config:
     runs-on: ubuntu-latest
