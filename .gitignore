@@ -152,3 +152,6 @@ coverage/
 *.swo
 *~
 .vercel
+
+# Angular build cache
+.angular/

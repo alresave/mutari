@@ -63,3 +63,5 @@ jobs:
           test -f web/sw.js
           test -f web/pwa.js
           test -f web/icons/mutari.svg
+      - name: Build Angular application
+        run: npm run build

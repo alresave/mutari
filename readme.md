@@ -71,8 +71,11 @@ create temporary fixtures and roll back. Browser and real email delivery tests r
 
 ## Vercel and legacy service
 
-`vercel.json` publishes `web/` as a static site. The root serves `/app/index.html` and the
-questionnaire is `/dating/index.html`.
+The Angular application lives in `src/`. Run `npm ci` and `npm run build` to produce
+`dist/mutari-web/browser`, which `vercel.json` serves with SPA route fallback. Previous
+`/app/*.html` and `/dating/*.html` links redirect to their Angular equivalents. The old
+static client remains in `web/` for reference. Apply the public demo analysis migration
+before publishing the Angular client; the enhanced demo depends on that RPC.
 
 The Go service, `db/`, and `docs/swagger.*` are retained as a legacy prototype for reference.
 They are not used by the production web client, and their routes and Swagger specification

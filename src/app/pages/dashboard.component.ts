@@ -1,0 +1,26 @@
+import { Component, inject, OnInit } from '@angular/core';
+import { KeyValuePipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { MutariService } from '../services/mutari.service';
+interface Team { id: number; name: string; description: string; }
+interface Candidate { user_id: string; name: string; score: number | null; }
+interface Culture { block_scores: Record<string, number>; }
+interface Gaps { gaps: string[]; recommendation: string; }
+interface Hiring { suggested_role: string; recommended_traits: string[]; recommendation: string; }
+interface Simulation { current_similarity: number | null; candidate_similarity: number | null; simulated_similarity: number | null; difference: number | null; block_similarities: Record<string, number | null>; }
+@Component({ standalone: true, imports: [RouterLink, FormsModule, KeyValuePipe], template: `<main class="container"><nav class="nav"><a routerLink="/" class="logo">◈ Mutari</a><div class="links"><a routerLink="/compatibility">Cuestionario</a><a routerLink="/matches">Coincidencias</a><a routerLink="/admin">Administración</a><button class="btn secondary" (click)="signOut()">Salir</button></div></nav>
+<h1>Equipos</h1>@if (error) { <p class="error" role="alert">{{error}}</p> } @if (loading) { <p>Cargando…</p> }
+@if (!loading && !teams.length && !error) { <p>No tienes equipos disponibles. Un administrador puede crear uno.</p> }
+@if (teams.length) { <label>Equipo <select class="input" [(ngModel)]="selected" (ngModelChange)="loadTeam()">@for (team of teams; track team.id) { <option [ngValue]="team.id">{{team.name}}</option> }</select></label>
+<section class="grid grid-2 section"><article class="card"><h2>Respuestas del equipo</h2>@if (culture) { @for (entry of culture.block_scores | keyvalue; track entry.key) { <p>{{entry.key}}: {{entry.value}}</p> } } @else { <p>No hay datos disponibles.</p> }</article><article class="card"><h2>Brechas y perfil</h2><h3>Dimensiones señaladas</h3>@if (gaps?.gaps?.length) { @for (gap of gaps!.gaps; track gap) { <p>{{gap}}</p> } } @else { <p>No hay dimensiones señaladas.</p> } @if (hiring) { <h3>Perfil sugerido</h3><p>{{hiring.suggested_role}}</p>@for (trait of hiring.recommended_traits; track trait) { <p>{{trait}}</p> } }</article></section>
+<h2>Candidatos</h2>@if (!candidates.length) { <p>No hay candidatos disponibles.</p> } <div class="grid grid-2">@for (candidate of candidates; track candidate.user_id) { <article class="card"><h3>{{candidate.name}}</h3><p>Similitud: {{candidate.score === null ? 'No disponible' : candidate.score + '%'}}</p><button class="btn secondary" (click)="simulate(candidate)">Simular incorporación</button></article> }</div>
+@if (simulation) { <section class="card section"><h2>Simulación: {{simulationName}}</h2><p>Similitud actual: {{format(simulation.current_similarity)}}</p><p>Similitud con el candidato: {{format(simulation.candidate_similarity)}}</p><p>Similitud simulada: {{format(simulation.simulated_similarity)}}</p><p>Diferencia: {{format(simulation.difference)}}</p>@for (block of simulation.block_similarities | keyvalue; track block.key) { <p>{{block.key}}: {{format(block.value)}}</p> }<p class="muted">La simulación no modifica el equipo.</p></section> } }
+</main>` })
+export class DashboardComponent implements OnInit {
+ private api = inject(MutariService); private router = inject(Router); teams: Team[] = []; selected = 0; candidates: Candidate[] = []; culture: Culture | null = null; gaps: Gaps | null = null; hiring: Hiring | null = null; simulation: Simulation | null = null; simulationName = ''; error = ''; loading = true;
+ async ngOnInit() { try { if (!await this.api.signedIn()) { await this.router.navigate(['/login'], {queryParams:{next:'/dashboard'}}); return; } const result = await this.api.json<{teams: Team[]}>('teams', '/'); this.teams = result.teams; if (this.teams.length) { this.selected = this.teams[0]!.id; await this.loadTeam(); } } catch (e) { this.error = e instanceof Error ? e.message : 'No se pudieron cargar los equipos.'; } finally { this.loading = false; } }
+ async loadTeam() { this.error = ''; this.simulation = null; this.candidates = []; this.culture = null; this.gaps = null; this.hiring = null; try { const id = this.selected; const [matches, culture, gaps, hiring] = await Promise.all([this.api.json<Candidate[]>('teams', `/${id}/matches`), this.api.json<Culture>('teams', `/${id}/culture`), this.api.json<Gaps>('teams', `/${id}/gaps`), this.api.json<Hiring>('teams', `/${id}/hiring-profile`)]); if (id !== this.selected) return; this.candidates = matches; this.culture = culture; this.gaps = gaps; this.hiring = hiring; } catch (e) { this.error = e instanceof Error ? e.message : 'No se pudo cargar el equipo.'; } }
+ async simulate(c: Candidate) { try { this.error = ''; this.simulation = await this.api.json<Simulation>('teams', `/${this.selected}/simulate/${encodeURIComponent(c.user_id)}`); this.simulationName = c.name; } catch (e) { this.error = e instanceof Error ? e.message : 'No se pudo simular.'; } }
+ format(n: number | null | undefined) { return n == null ? 'No disponible' : `${n}%`; } async signOut() { await this.api.signOut(); await this.router.navigateByUrl('/'); }
+}

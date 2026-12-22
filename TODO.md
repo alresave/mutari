@@ -1,10 +1,11 @@
 # Pendientes
 
-## Migración Angular en curso
+## Migración Angular
 
-- [ ] Instalar y configurar `@angular/build`: la compilación actual no encuentra el builder.
-- [ ] Implementar los componentes de acceso, cuestionario, matches, dashboard y administración importados en `src/app/app.routes.ts`.
-- [ ] Compilar y verificar la aplicación Angular antes de utilizarla como frontend de producción.
+- [x] Configurar la compilación y los componentes de acceso, cuestionario, matches, dashboard y administración.
+- [x] Preparar la demo interactiva con simulación y contrastar sus cálculos con el motor de equipos.
+- [ ] Verificar los flujos autenticados completos con una cuenta de pruebas antes de publicar Angular.
+- [ ] Aplicar la migración de la demo y publicar Angular cuando se apruebe el despliegue.
 
 ## 1. Habilitar y comprobar Supabase Auth
 
