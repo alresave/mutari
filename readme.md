@@ -76,6 +76,10 @@ The Angular application lives in `src/`. Run `npm ci` and `npm run build` to pro
 `/app/*.html` and `/dating/*.html` links redirect to their Angular equivalents. Apply the public demo analysis migration
 before publishing the Angular client; the enhanced demo depends on that RPC.
 
+Third-party dependencies and their licenses are described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The production build includes its extracted third-party license notices in the browser output,
+and the application footer links to them.
+
 The legacy Go service is maintained separately at https://github.com/alresave/mutari-go.
 It uses a different database schema, authentication and API contract and is not the backend
 for the production Angular application.

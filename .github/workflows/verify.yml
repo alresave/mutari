@@ -47,3 +47,7 @@ jobs:
           test -f src/assets/icons/mutari.svg
       - name: Build Angular application
         run: npm run build
+      - name: Verify published license notices
+        run: |
+          cmp dist/mutari-web/3rdpartylicenses.txt dist/mutari-web/browser/third-party-licenses.txt
+          cmp LICENSE dist/mutari-web/browser/project-license.txt
