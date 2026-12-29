@@ -42,9 +42,8 @@ jobs:
         run: npm ci
       - name: Validate PWA and deployment configuration
         run: |
-          node -e "JSON.parse(require('fs').readFileSync('web/manifest.webmanifest')); JSON.parse(require('fs').readFileSync('vercel.json'));"
-          test -f web/sw.js
-          test -f web/pwa.js
-          test -f web/icons/mutari.svg
+          node -e "JSON.parse(require('fs').readFileSync('src/assets/manifest.webmanifest')); JSON.parse(require('fs').readFileSync('vercel.json'));"
+          test -f src/assets/sw.js
+          test -f src/assets/icons/mutari.svg
       - name: Build Angular application
         run: npm run build

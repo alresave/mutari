@@ -44,10 +44,11 @@ answers, five companies and seven teams. They do not attach an existing administ
 to the demo company. The script aborts if its fixture users or NovaTech company already
 exist and does not delete existing data. A permitted account must belong to NovaTech
 to view its teams; configure access separately through the normal admin/invitation flow.
-The landing page's public demonstration uses `get_public_demo()`, which returns only
-aggregated values and a candidate from the explicitly marked synthetic fixtures.
+The landing page's public demonstration uses `get_public_demo_analysis()`, which returns
+aggregated values and candidates from the explicitly marked synthetic fixtures. The demo
+seed does not include third-party profile photos.
 
-The browser loads the public URL and publishable key from `web/app/supabase-config.js`.
+The browser loads the public URL and publishable key from `src/assets/supabase-config.js`.
 Edge Functions read the default named keys from `SUPABASE_PUBLISHABLE_KEYS` and
 `SUPABASE_SECRET_KEYS`, supplied by Supabase. Never put a secret key in client code.
 Functions have gateway JWT verification disabled because requests use publishable keys;
@@ -72,8 +73,7 @@ create temporary fixtures and roll back. Browser and real email delivery tests r
 
 The Angular application lives in `src/`. Run `npm ci` and `npm run build` to produce
 `dist/mutari-web/browser`, which `vercel.json` serves with SPA route fallback. Previous
-`/app/*.html` and `/dating/*.html` links redirect to their Angular equivalents. The old
-static client remains in `web/` for reference. Apply the public demo analysis migration
+`/app/*.html` and `/dating/*.html` links redirect to their Angular equivalents. Apply the public demo analysis migration
 before publishing the Angular client; the enhanced demo depends on that RPC.
 
 The legacy Go service is maintained separately at https://github.com/alresave/mutari-go.

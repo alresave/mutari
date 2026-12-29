@@ -16,7 +16,7 @@
 
 ## 2. Completar la interfaz dating
 
-- [x] Configurar `web/dating/supabase-config.js` con la URL del proyecto y su clave publishable/anon.
+- [x] Configurar `src/assets/supabase-config.js` con la URL del proyecto y su clave publishable/anon.
 - [ ] Verificar registro, inicio de sesión y carga de matches en `/dating`.
 
 ## 3. Preparar invitaciones y administración
