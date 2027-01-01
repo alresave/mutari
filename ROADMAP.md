@@ -302,6 +302,7 @@ The six-session structure below organizes the agreed work into testable mileston
 
 ### Session 5 — Hybrid solver and benchmark harness
 
+- [x] Define reference hybrid phases, deterministic branching/frontier, bound scheduling and per-benchmark work budgets (section 12).
 - [ ] Use seeded feasible solutions to warm-start exact/certified search, preserving admissibility of every bound.
 - [ ] Create reproducible synthetic benchmark cases for 24, 100 and 500 people with fixed input, seed, objective parameters and explicitly documented team sizes/constraints.
 - [ ] Record objective, lower/upper bound, certified gap, runtime, iteration/node counts and termination reason.
@@ -328,7 +329,7 @@ The six-session structure below organizes the agreed work into testable mileston
 - Baseline constraints: each synthetic integer ID 0..N-1 appears exactly once; all teams have exactly the specified size; teams are unlabeled (canonicalize members and teams). No role quotas, pair exclusions, or fixed assignments in the baseline. Constrained cases remain separate correctness/regression tests and future benchmarks.
 - Dataset PRNG: xorshift32 with unsigned 32-bit state, shifts 13, 17, 5 (left, unsigned right, left, respectively); use nonzero seed and unsigned state after each step. Dataset seeds: 24001, 100001, 500001 for N=24, 100, 500, respectively. Use a distinct search RNG seeded with 20270101; record any other seeds as independent runs. Do not reuse dataset RNG state for optimization.
 - Generate fixtures in increasing person ID, then increasing block, then question order. For each person and block, draw a block base b = (next_u32 mod 5) - 2; for each of its eight questions draw e = (next_u32 mod 3) - 1 and set r = clamp(b + e, -2, 2). If a generated 64-response vector is all zero, set its first response to 1 without consuming another random number. This creates deterministic correlated synthetic block responses that can exercise both coverage and redundancy, without selecting cases to flatter a solver.
-- Commit the generated vectors or a canonical serialization hash, generator version, parameters and expected score fixtures. Freeze the benchmark datasets before optimization tuning. Record deterministic node/move budgets, time limits, machine/runtime versions and termination reason in every report. The reference annealing move budgets are fixed in section 10.3; branch-and-bound node/time budgets remain tuning decisions to be justified and frozen before comparative runs.
+- Commit the generated vectors or a canonical serialization hash, generator version, parameters and expected score fixtures. Freeze the benchmark datasets before optimization tuning. Record deterministic node/move budgets, time limits, machine/runtime versions and termination reason in every report. The reference annealing move budgets are fixed in section 10.3 and the branch-and-bound logical work caps and optional operational time guards in section 12.5. Freeze these before comparative runs; any tuning is a separately versioned experiment.
 - Build separate tiny oracle fixtures (e.g., 4 people in teams of 2, 8 in teams of 4 and 12 in teams of 4) with brute-force enumeration, edge cases, constrained or infeasible inputs and deliberately redundant teams. The 24-person exact case is much larger than the tiny oracle and may be computationally demanding; use bounds, symmetry reduction and a feasible warm start. Exactness is a target, not a runtime promise.
 - Record target versus actual certified gap even when the solver misses the target. These are goals, not guaranteed results or deadlines.
 
@@ -636,3 +637,140 @@ Retain a machine-readable test/benchmark report with commit, fixture hash, objec
 The mathematical admissibility proofs in section 3 and conservative arithmetic remain necessary; even exhaustive testing on small fixtures is not a proof for every input. A successful oracle run at N=12 is not a proof for N=24, and a successful annealing run is not a certificate at any N. Only the actual independently valid certificate counts toward the benchmark targets of 0%, <5%, and <10%. If interval uncertainty prevents literal zero, report the achieved enclosure/gap rather than relabeling it exact.
 
 **Status:** oracle enumeration, test fixtures, verification tiers and numeric acceptance rules are specified here; implementation, execution of the production test suite, benchmark results and certification are pending.
+
+## 12. Hybrid search, branching and deterministic work budgets (reference v1)
+
+This section fixes the initial search policy for Session 5. The objective, fixture generation and conservative scoring rules from sections 2–3 remain unchanged. The 24-person run is an exact-search attempt, while the 100- and 500-person runs prioritize obtaining a useful certified gap within bounded work. All three use the same sound branch-and-bound algorithm. These budgets are engineering choices, not measured runtime or gap guarantees.
+
+### 12.1 Hybrid architecture: primal first, certificate second
+
+The reference pipeline is sequential and deterministic, not a race between threads:
+
+1. Validate input and the configured constraints; freeze canonical IDs, capacities, fixture hash, objective and search configuration. Precompute ordinary and conservatively enclosed pair similarities, exact q loads, global dimension totals and immutable neighbor rankings. Construct a feasible initial partition using section 10.1. For constrained instances, failure to find a feasible initial partition is not a proof of infeasibility; branch-and-bound may proceed without L.
+2. Initialize a valid root bound (at least 0.80*K as an outward-safe ceiling, even if a later budget prevents any additional bound evaluation). Run the full seeded simulated annealing policy in section 10 with the budget for that fixture. Preserve the best independently verified feasible candidate(s), not the final annealing state. Certify candidate scores from raw inputs using section 3.6. Set L to the maximum certified lower endpoint among those candidates. Retain the corresponding partition and its upper endpoint. Without a feasible candidate, L is absent, not zero; no finite relative gap is reported.
+3. Initialize branch-and-bound at the empty assignment root with the annealing incumbent as a warm start. Do not restrict the search tree to that partition or its neighborhood. Use its immutable team memberships only as a branch-order hint. Compute the cheap root bound and, if necessary and budgeted, strengthen using section 12.4. A valid root bound remains available when the run is stopped early.
+4. Search by the deterministic best-bound policy below. Every new independently feasible complete partition can raise L; update only when certified lower endpoints improve (ties use a stable canonical key). A pruned node must be infeasible by a sound check or have U_node <= L. Do not lower U because annealing converged, the incumbent improved, or an unverified heuristic suggests a narrow gap. A stronger L can make previously valid upper bounds dominated.
+5. Stop only on a certified target, search exhaustion, a stated deterministic work/memory limit or an explicit operational interruption. Return a feasible certified incumbent when available, the actual conservative global bound, absolute/relative gap, and termination metadata. A partial run is a useful result only to the extent of its actual certificate. Proof of infeasibility requires complete coverage or a valid infeasibility proof, never an unsuccessful heuristic.
+
+No adaptive restarts, branch-limited beam, random tie-breaks, time-based interleaving or additional hidden annealing in the reference run. A later experimental hybrid can invoke node-constrained annealing or deterministic greedy completions to improve L; these are strictly primal heuristics, must independently validate all constraints, and require separately versioned work budgets and tests. They must not remove branches or supply an upper bound.
+
+### 12.2 Branching: fixed person scarcity and safe team symmetry
+
+Represent a node as sorted assigned member sets A_t in fixed capacity slots, remaining IDs W, partial statistics, certified parent-capped bound and a stable path key. Use assign/unassign or immutable deltas internally; every live record must reconstruct its exact state independently of subsequent mutations.
+
+Precompute a deterministic person priority from ordinary pair similarities. For N>1 let k_i=min(max_t(m_t)-1,N-1), and define affinity_i as the average of the k_i highest p(i,j), j!=i (sort by decreasing score then increasing ID, sum in that order). The smaller this value, the fewer strong nearby partners the person has; prioritizing scarce-fit people is a heuristic to expose poor choices early, not a statement about their actual aptitude. Sort increasing affinity_i then increasing numeric ID. Never use this statistic to eliminate a candidate or infer infeasibility. Given a single team, all assignments are forced; no annealing cross-team proposals are possible.
+
+Reference baseline: select the first unassigned person in that fixed priority ordering. Optional supported constraints: first select the person with the fewest currently admissible team destinations (MRV), then break ties using the fixed priority. Count destinations after proven local compatibility/capacity checks and symmetry rules only. Filter destinations only if a partial assignment provably cannot be completed there; do not require a quota prematurely or exclude a candidate because its score is low. If a selected person has no legal destination, the node is infeasible. For constrained requests, arbitrary user-supplied predicates are not assumed symmetric: use only constraint types with a documented partial-feasibility rule, otherwise validate at leaves or reject unsupported constraints.
+
+For the selected person, branch into every nonfull admissible team slot. For interchangeable unlabeled teams of the same capacity with identical constraint metadata, consider only the lowest-index empty slot in that equivalence class; always consider every distinct nonempty slot. Never merge slots of different capacities, labeled slots or different fixed-role/assignment metadata. If slot interchangeability cannot be proved, disable this reduction. The reference baseline has only capacity-based symmetry.
+
+Proof: at any node, a complete feasible continuation assigns the selected person to exactly one allowed team. If that team is empty and interchangeable with another empty slot, permuting the two slots preserves the current partial assignment, capacity, constraints and objective, and gives a representative with the selected person in the first empty slot. By induction the full branch set covers at least one representative of every feasible unlabeled partition. With the fixed person order, exactly one first-use slot naming represents each equal-capacity unlabeled partition. MRV under additional constraints need only preserve a representative of each feasible partition; do not claim uniqueness without its own proof. No score-based branch truncation. When all slots are full, independently validate and certify the partition, then handle leaf dominance as in section 3.5.
+
+### 12.3 Child ordering and global frontier selection
+
+For person i and destination t, define an ordinary partial-score ranking increment using the **final** capacity m_t, not current team size. Let B_t=binom(m_t,2), b_td be the currently capped maximum, z_td the current sum of q values, and f_t the redundancy penalty from section 3.4. With D=8:
+
+```text
+delta_partial(i,t) =
+    0.50 * sum_{j in A_t} p(i,j) / B_t
+  + 0.30 * sum_d max(0, min(c,q(i,d))-b_td)/(D*c)
+  - 0.20 * sum_d [f_t(z_td+q(i,d))-f_t(z_td)]/D
+```
+
+This is the change of the partial score if all still-missing contributions are provisionally zero. Future assignments can change the value, so it is a heuristic, neither a bound on the best completion nor a pruning criterion. For a warm-start hint, let overlap(i,t) be the number of current members of A_t who are teammates of i in the initial annealing incumbent; use zero when there is no reference incumbent. For label-specific constraints use the same membership-based hint without remapping incompatible slots.
+
+Order eligible child destinations by decreasing overlap, decreasing delta_partial and increasing slot ID. Generate all children in that order. It gives incumbent-compatible paths first within a node, without assigning heuristic scores to U or discarding alternatives. Fix floating-point evaluation order; non-finite ranking values are implementation defects. No RNG during branch-and-bound.
+
+Maintain a max-priority frontier, ordered by:
+1. Greatest **certified** U_node (compare conservative represented numbers exactly, not approximate ties).
+2. Greater assignment depth.
+3. Earlier deterministic creation sequence (assigned in child order, root first).
+
+This is best-bound search for maximization; the most optimistic live branch is examined first, with deeper continuations favored only when upper bounds tie. Stable child ordering can improve tie behavior without compromising coverage. Maintain a separate maximum over unresolved leaf upper endpoints and the incumbent interval, since those are not expandable frontier nodes. Nodes dominated by L can be removed immediately or lazily on pop, but must not consume a strong-bound token or expansion token after domination is established. Canonical tie outputs are not globally guaranteed if equality pruning discards an equally optimal partition; report the best retained representative.
+
+### 12.4 Bound ladder and resource-aware scheduling
+
+Each root or child checked receives a **cheap** bound: min(parent U, 0.80*K, weighted combination of C0, V0, R0 with the wide load interval [z_td,z_td+r_t], and cached R1 for equal team sizes). Use V0 summed over dimensions and teams; R1 is optional for unequal sizes (not valid unweighted there). The cheap bound is a valid certificate by section 3. Evaluate only if the inherited bound has not already proved domination. If budget prevents computing a child bound, do not add an uncertified child or lose its parent's coverage.
+
+For an undominated popped nonterminal node that has not yet been strengthened, spend at most one strong-bound token to evaluate C1/C2, V1/V2, sorted-load R0 and R2 dual. Always cap by its cheap/inherited U; keep the strongest available valid C,V,R components, and the minimum of all valid combined upper bounds. The root follows the same policy (and may consume the first strong token). Compute in deterministic order C1, C2, V1, V2, sorted R0, R2; check domination after each completed conservative tightening. Skip the remaining work once U<=L. For R2, per dimension use lambda bracket [0, max_t max(0, 2*(u_td-s*m_t)/(m_t^2*(1-s)^2))], evaluate the dual at zero, high endpoint and 24 deterministic rational bisection midpoints (stop earlier for exact allocation equality or zero bracket). Retain the maximum downward-safe dual. The bracket covers the interval upper loads; any evaluated lambda is dual-valid, so an early stop or finite iteration count does not compromise admissibility.
+
+Reinsert a strengthened undominated node once with its new bound, original creation sequence and a strengthened flag; on its next selection expand it without another strong pass. This restores best-bound priority after a bound reduction. When no strong tokens remain, expand using the valid cheap bound; skip strengthening for the remainder of the run. Terminal nodes are independently scored and certified rather than expanded/strengthened. If interruption happens during a strong pass, retain the previous bound or a fully evaluated valid tighter bound; incomplete numerical computations cannot certify.
+
+Maintain lazy or incremental reusable statistics and sorted rankings. Cost per node varies greatly with N, residual capacities and arithmetic precision; token counts measure explicit algorithmic work, not equal wall time. Initially cache root/global invariants and use exact conservative arithmetic for bounds. Any future approximations must preserve the proof in section 3. The optional matching/global distinct-edge refinements are not part of the fixed v1 ladder; they require a separate version and admissibility tests.
+
+### 12.5 Fixed reference budgets and stopping rules
+
+The following caps apply to one deterministic run per frozen fixture. Annealing budgets retain section 10 values and seed 20270101. B&B uses no RNG. Stop at the first applicable hard limit or certified stopping condition; consuming all annealing attempts is required for comparable full reference runs (unless explicitly interrupted). Values are hypotheses to benchmark, not claims of measured speed, memory use or target attainment.
+
+| Budget / target | N=24 (6 x 4) | N=100 (20 x 5) | N=500 (100 x 5) |
+| --- | ---: | ---: | ---: |
+| SA attempted proposals | 20,000 | 100,000 | 500,000 |
+| B&B node checks (including root) | 1,000,000 | 100,000 | 10,000 |
+| B&B expansion attempts | 250,000 | 10,000 | 500 |
+| Strong-bound passes | 100,000 | 5,000 | 128 |
+| Maximum live node records | 100,000 | 25,000 | 10,000 |
+| R2 bisection steps per dimension per strong pass | 24 | 24 | 24 |
+| Certified gap target | 0% | <5% | <10% |
+| Optional operational wall-time guard (whole run) | 600 s | 300 s | 180 s |
+
+Accounting:
+- A **node check** is reserved for the root or each proposed destination child after symmetry reduction (including those determined infeasible/dominated immediately); it covers generation, the cheap bound if needed and terminal bookkeeping. Increment once before starting that work, even if interrupted. Local destination feasibility scans are deterministic and separately instrumented; they are not node checks. With a zero-node budget retain the trivial root ceiling and do not expand.
+- An **expansion attempt** begins dispatching eligible destinations for a selected nonterminal node; count it once, including if the expansion is interrupted. Do not count preliminary heap pops, strengthening/reinsertion, or terminal scoring as expansions. Track heap pops, generated/check-completed nodes, terminal leaves, infeasibility and dominance prunes separately. Check remaining budgets before each atomic work unit; never exceed the configured count.
+- A **strong pass** is reserved before starting any expensive sequence in section 12.4, even if it stops early. Exhausting strong tokens alone is not a reason to terminate; continue cheap-bound search. All other search limits may stop expansion. Report actual counts and remaining budgets, including work stopped mid-unit.
+- The live record cap counts frontier, active parent and buffered child node records; use compact immutable paths/partial stats or reversible states, not a full duplicated N-by-K matrix for every node. Count unresolved numeric leaf descriptors against the same total cap; keep their maximum U even when refining/discarding a descriptor only if safely accounted for. If the next reservation would exceed capacity, stop with reason FRONTIER_LIMIT without dropping unexplored possibilities. The cap is a node-count guard, not a memory-bytes guarantee. Measure actual peak resident memory; an explicit memory guard may stop only at safe checkpoints.
+- Operational wall-time guards are optional for normal interactive use, measured from start including precompute and SA, checked at deterministic safe checkpoints; they can interrupt earlier due to variable machine speed. They are **disabled** for deterministic work-budget/reproducibility comparisons, which use only the fixed logical caps. Record actual elapsed time and guard value/reason for interrupted runs; do not label time-truncated runs full reference runs or require identical time-dependent prefixes. For the 24-person exact attempt, continue a separately versioned larger deterministic budget if desired; budget exhaustion never means optimal.
+
+Stop conditions (evaluate after every committed search transition and after SA): if L is absent, no gap target check is possible. If all feasible partitions are excluded by sound exhaustion with no incumbent/inconclusive pending leaves, report INFEASIBLE_PROVEN. If literal certified U=L, report OPTIMAL_CERTIFIED; otherwise a separately justified optimal partition proof with residual numeric interval is OPTIMAL_PARTITION_WITH_ENCLOSURE, not a 0% numeric gap. For N=100/500 stop on outward-safe relative gap strictly below 5/10 respectively, with valid finite L,U, reason GAP_TARGET_MET (equality with threshold does not qualify). At N=24 do not stop merely on a small positive epsilon. If all expandable nodes are exhausted but unresolved score enclosures remain, attempt deterministic precision refinement with the existing numeric contract and report NUMERIC_INTERVAL_REMAINING when unresolved; bound/leaf refinement must be bounded and conservatively accounted for. Use at most one leaf-refinement pass per terminal descriptor in reference v1, with precision scales p=24,40,56,72,88,96 when the implementation supports BigInt enclosures as in section 11.2, within the node-check token originally reserved for that terminal. For other certified numeric implementations freeze an equivalent bounded precision schedule before comparative runs. If a pending leaf is interrupted or remains inconclusive preserve its upper endpoint. Status and actual gap are separate fields. Other reasons: NODE_CHECK_LIMIT, EXPANSION_LIMIT, FRONTIER_LIMIT, TIME_LIMIT, MEMORY_LIMIT or CANCELLED. At simultaneous events apply proof/target/exhaustion before resource-limit reasons; for simultaneous resource limits use the order listed. A failure in validation or arithmetic is an explicit error, not a successful certificate.
+
+### 12.6 Interruption-safe frontier invariant and pseudocode
+
+At every safe checkpoint the unresolved feasible space is covered by the union of frontier nodes, active parent(s) and unresolved terminal leaf intervals, plus previously proven dominated nodes and verified feasible incumbent(s). During expansion the parent stays registered as a live bound until **all** children are accounted for (queued, independently certified/pruned or represented by pending terminal intervals). Children may inherit the parent's upper bound. If any limit interrupts a partially processed expansion, retain the original parent bound along with any safely committed child information. Overlap is conservative; either persist the deterministic next-destination cursor and avoid duplicate work on resume, or terminate with the parent bound and report no resumability in v1. Do not count partially expanded nodes as exhausted. Every current, replaced or completed feasible leaf not independently proven dominated must remain accounted for even if another candidate becomes incumbent.
+
+```text
+initialize root ceiling U0 and live root
+run seeded annealing (section 10); certify incumbent L if feasible
+check root / apply cheap bound if budget permits
+while live frontier exists:
+    compute global certificate and check stop conditions
+    n = pop_best_bound()             # keep n registered while active
+    if certified_dominated(n,L):
+        discard n safely; continue
+    if n is a complete partition:
+        validate and certify leaf; update L if improved
+        preserve any unresolved upper endpoint; retire n; continue
+    if not strengthened(n) and strong_tokens_remain:
+        reserve strong pass; tighten conservatively; mark strengthened
+        if dominated(n,L): retire n
+        else: requeue n
+        continue
+    reserve expansion attempt
+    for t in ordered_eligible_destinations(n):
+        reserve child/node check and record capacity before processing
+        validate child, apply cheap bound or proven infeasibility
+        if terminal: independently score, account leaf and improve L
+        else if not dominated: enqueue child with valid U
+        # interruption path retains n at its previous valid upper bound
+    retire parent only after all destinations are accounted for
+return independent incumbent, aggregate U, actual gap and termination
+```
+
+Terminal processing occurs within its reserved node-check unit; terminal nodes need not be queued if processed immediately. If interrupted before terminal certification, keep the parent (or a separately registered terminal record with inherited bound). Empty frontier plus no active parent is not by itself proof of exact equality: unresolved numeric intervals or lack of a feasible solution must be handled as above.
+
+```text
+U = max(L if available,
+        incumbent_upper if available,
+        max(frontier_bounds and active_parent_bounds),
+        max(unresolved_leaf_uppers))
+```
+
+Ignore absent terms (not numeric zero). For an exhausted infeasible proof, report no objective interval or gap. In exact arithmetic every child bound <= its parent and every valid completed leaf is <= its inherited bound. Conservative upper endpoints may be intersected with the inherited bound. Intersect the aggregate upper bound with the previously certified global U when helpful (same fixed request); this makes reported U nonincreasing while L is nondecreasing. Check L<=U; inconsistent certified intervals are a defect requiring investigation, not silently clamped. No incumbent means report U only and relative gap unavailable. Round reported numeric bounds/gap outward; never use formatted/rounded display values for stopping decisions.
+
+### 12.7 Verification and benchmark evidence
+
+In addition to section 11:
+- On tiny oracle fixtures, enumerate branch leaves with bounds disabled and compare canonical keys/counts to the independent oracle, including unequal sizes and labels. Test every symmetry elimination against a corresponding interchangeable permutation; disable it for labeled constraints. Compare with symmetry disabled. Verify MRV does not eliminate feasible destinations and branch order changes neither the feasible set nor certified optimum.
+- Assert deterministic scarcity ranking, overlap/marginal ordering, heap selection, stable reinsertion and bound-stage token use with hand-computed traces, including ties, forced moves, no available destination, domination before/after strengthening and a zero-strong-token run. Test the rational dual bracket and zero/flat cases. Exercise every budget at 0/1 and exact limit, interruption mid-expansion/mid-bound/leaf, record-cap rejection and exhausted search. Compare global certificates against the oracle; verify no unmapped leaf and L<=OPT<=U throughout, and monotonicity of reported L/U for a fixed execution. An unavailable L is not zero.
+- Repeat the hybrid reference runs in two fresh pinned Node processes with wall-time guards disabled; compare fixture hashes, canonical incumbent, represented L/U, gap, termination reason, work counters, deterministic frontier/branch trace hash and last safe state. Exclude elapsed time and memory measurements from exact reproducibility comparison. Seed affects SA only; tie-breaking in B&B is deterministic.
+- Publish comparisons at identical fixtures and explicitly matched node/strong/frontier budgets: (A) SA-only primal result with gap unavailable unless paired with a separately valid root bound; (B) B&B without SA using the same feasible starting partition (or no incumbent); (C) reference hybrid; (D) optional cheap-only vs ladder. Record root cheap/strong U, SA initial/best/verified L, improvement from B&B, global U, actual gap, nodes/expansions/strong passes/prunes, per-bound time, peak frontier/resident memory, runtime and stop reason. At deterministic checkpoints record certificate evolution, not just final objective. If the targets are missed, report that fact and bottlenecks, then justify any new relaxation, branching rule or larger budget as a versioned experiment. Do not select a different fixture or seed to make results look better.
+
+**Status:** hybrid integration, branching, bound scheduling, search budgets and termination policy specified; implementation, profiling, correctness validation and benchmark outcomes pending.
