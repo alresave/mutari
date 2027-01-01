@@ -31,7 +31,50 @@ BCC(P) = sum over T in P [
 - **Redundancy:** a quadratic penalty for aggregate per-dimension load above a configurable saturation threshold; evaluate the entire team, not pairs.
 - **Constraints:** each person belongs to exactly one team; enforce configured team sizes and any configured role/assignment constraints. A solution must be feasible before its score can be an incumbent.
 
-Coverage and redundancy make this a non-pairwise objective. Numeric weights, coverage caps, saturation thresholds, the exact vector normalization and per-dimension contribution mapping must be specified and frozen in the objective contract before implementing or comparing bounds. Do not imply that these values were finalized during evaluation. Define ordinary empty/singleton and zero-vector behavior explicitly; reject invalid inputs and report infeasibility rather than silently violating constraints.
+Coverage and redundancy make this a non-pairwise objective. The following BCC v1 reference configuration is a new design decision (January 2027), not a claim that these numerical values were agreed in the December evaluation. Freeze the configuration for comparisons; a changed objective requires a new benchmark version.
+
+### 2.1 Reference parameters
+
+| Parameter | BCC v1 value | Purpose |
+| --- | ---: | --- |
+| alpha | 0.50 | Pairwise compatibility |
+| beta | 0.30 | Per-dimension coverage |
+| gamma | 0.20 | Redundancy penalty |
+| Dimensions | 8 | Equal-weight questionnaire blocks |
+| Questions per block | 8 | 64 standardized responses per person |
+| Coverage cap c | 0.80 | Per-dimension maximum target |
+| Saturation s | 0.60 | Average team dimension-load threshold |
+
+The weights are initial engineering assumptions, not learned or psychologically validated values. Compatibility is weighted most heavily, while coverage and redundancy remain material. All three component scores are normalized to [0, 1] so their weights have comparable meaning. Use the same parameters for all three benchmarks.
+
+### 2.2 Exact scoring contract
+
+For the synthetic benchmarks, person i has a 64-element vector x_i in [-1, 1]. Generate it from integer responses r in {-2, -1, 0, 1, 2} using x = r / 2. Index blocks d = 0..7 and questions j = 0..7. Define the contribution q(i,d) = (1 + mean(x_i[8d..8d+7])) / 2 in [0, 1]. This is a synthetic mathematical feature, not a validated ability or personality measurement. Any later mapping of real questionnaire responses requires a separate explicit calibration.
+
+For a team T of size m (m >= 2):
+
+```text
+cos(i,j) = dot(x_i,x_j) / (norm(x_i) * norm(x_j))
+sim(i,j) = (1 + cos(i,j)) / 2
+
+C(T) = sum_{i<j in T} sim(i,j) / binom(m,2)
+
+M(T,d) = max_{i in T} q(i,d)
+V(T) = (1/8) * sum_d min(M(T,d), 0.80) / 0.80
+
+A(T,d) = (1/m) * sum_{i in T} q(i,d)
+R(T) = (1/8) * sum_d (max(0, A(T,d) - 0.60) / 0.40)^2
+
+BCC(P) = sum_{T in P} [0.50*C(T) + 0.30*V(T) - 0.20*R(T)]
+```
+
+Here C = Compatibility, V = Coverage and R = Redundancy. Raw cosine is still available in [-1, 1]; the affine transform is part of BCC v1 so the reference gap is tied to this objective scale. Do not compare gaps computed on a differently shifted or scaled objective. BCC is summed across teams, not averaged; optional per-team scores are descriptive only. Each team score lies in [-0.20, 0.80]. Clamp cosine only for tiny roundoff outside its mathematical range; define a numerical error budget for certification.
+
+Accept only finite response values in the documented domain and vectors with nonzero norm; reject missing, invalid or zero vectors explicitly. In the reference benchmarks all teams are nonempty and have fixed size >= 2, so empty/singleton scoring is not needed. Infeasible requests fail explicitly. Keep the objective version and parameters in exported benchmark results.
+
+### 2.3 Certified gap convention
+
+For maximization, a feasible incumbent gives L and an admissible global bound gives U, with U >= OPT >= L. Compute the absolute gap as U - L and, when L is nonzero, the relative gap as 100 * (U - L) / abs(L). If L = U = 0 the gap is 0%; if L = 0 < U report an infinite/undefined relative gap and the absolute gap, not a finite percentage. Never round a positive gap to a claimed proof of optimality. Define comparison tolerances (initial regression tolerance: 1e-10 absolute + 1e-10 relative); this tolerance alone is not a mathematical certificate. For certification, account conservatively for floating-point error in both bounds; do not claim exact equality unless justified. An epsilon-certified result must report its actual residual gap.
 
 ## 3. Certified gap and search strategy
 
@@ -40,7 +83,7 @@ Coverage and redundancy make this a non-pairwise objective. Numeric weights, cov
 - Derive admissible component bounds for compatibility, capped coverage and the negative redundancy term. For redundancy, the convex relaxation can exploit the fixed total load in each dimension: optimally spreading remaining load across legal capacities gives a lower bound on the penalty under a valid relaxation. Account for partially assigned loads. Never treat an infeasible or heuristic estimate as an admissible bound.
 - Combining separate component bounds is valid when each is independently admissible, but the resulting bound may be loose. Tighten it where justified (e.g., capacity-aware relaxations, joint accounting of remaining contributions, stronger branching and symmetry handling). Document proofs and assumptions.
 - Maintain a global upper bound U and the best feasible score L for maximization. On exact completion U = L (within a documented numerical tolerance). On budget exhaustion report the remaining bound, not a fictional optimum.
-- Report L, U, absolute gap U - L, the documented relative-gap definition, feasibility, seed, termination reason, elapsed time and search statistics. Define relative-gap normalization for zero or negative objectives before running benchmarks. Numerical tolerances must not invalidate the certificate.
+- Report L, U, absolute gap U - L, the documented relative-gap definition, feasibility, seed, termination reason, elapsed time and search statistics. Use the reference relative-gap convention from section 2.3. Numerical tolerances must not invalidate the certificate.
 
 ## 4. Implementation sessions
 
@@ -50,7 +93,8 @@ The six-session structure below organizes the agreed work into testable mileston
 
 - [ ] Create standalone TypeScript package in `solver/`, with an offline build/test workflow on Node.
 - [ ] Implement synthetic questionnaire/vector fixtures, cosine similarity, deterministic input validation and feasible partition representation.
-- [ ] Specify BCC mathematically, including scaling and edge cases; implement a full recomputation reference scorer.
+- [x] Define the BCC v1 reference weights, scaling, edge cases and benchmark configuration in this roadmap.
+- [ ] Implement and test the full recomputation reference scorer exactly against the documented contract.
 - [ ] Unit-test all three terms, including examples showing why coverage and redundancy cannot be represented as independent pairwise fit.
 
 ### Session 2 — Oracle and exact branch-and-bound
@@ -90,13 +134,20 @@ The six-session structure below organizes the agreed work into testable mileston
 
 ## 5. Benchmark acceptance targets
 
-| Pool size | Certified relative gap target | Expected evidence |
-| ---: | ---: | --- |
-| 24 | 0% (provably optimal) | Exact branch-and-bound completion and equal lower/upper bounds |
-| 100 | < 5% | Best feasible partition and valid remaining upper bound |
-| 500 | < 10% | Best feasible partition and valid remaining upper bound |
+| Pool size | Teams | Members per team | Certified relative gap target | Expected evidence |
+| ---: | ---: | ---: | ---: | --- |
+| 24 | 6 | 4 | 0% (provably optimal) | Exact branch-and-bound completion and justified equality of lower/upper bounds |
+| 100 | 20 | 5 | < 5% | Best feasible partition and valid remaining upper bound |
+| 500 | 100 | 5 | < 10% | Best feasible partition and valid remaining upper bound |
 
-Small oracle fixtures should be deliberately tiny enough for exhaustive enumeration. The 24-person case is the first exact benchmark; teams of four were discussed as an example. The 100- and 500-person team configurations and any additional role constraints must be pinned in checked-in fixtures (the evaluation discussed four/five configurations, but the exact size/count interpretation should be confirmed). Record target versus actual gap even when the solver misses the target. These are goals, not guaranteed results or deadlines.
+### Reference benchmark configuration v1
+
+- Baseline constraints: each synthetic integer ID 0..N-1 appears exactly once; all teams have exactly the specified size; teams are unlabeled (canonicalize members and teams). No role quotas, pair exclusions, or fixed assignments in the baseline. Constrained cases remain separate correctness/regression tests and future benchmarks.
+- Dataset PRNG: xorshift32 with unsigned 32-bit state, shifts 13, 17, 5 (left, unsigned right, left, respectively); use nonzero seed and unsigned state after each step. Dataset seeds: 24001, 100001, 500001 for N=24, 100, 500, respectively. Use a distinct search RNG seeded with 20270101; record any other seeds as independent runs. Do not reuse dataset RNG state for optimization.
+- Generate fixtures in increasing person ID, then increasing block, then question order. For each person and block, draw a block base b = (next_u32 mod 5) - 2; for each of its eight questions draw e = (next_u32 mod 3) - 1 and set r = clamp(b + e, -2, 2). If a generated 64-response vector is all zero, set its first response to 1 without consuming another random number. This creates deterministic correlated synthetic block responses that can exercise both coverage and redundancy, without selecting cases to flatter a solver.
+- Commit the generated vectors or a canonical serialization hash, generator version, parameters and expected score fixtures. Freeze the benchmark datasets before optimization tuning. Record the deterministic node/move budgets, time limits, machine/runtime versions and termination reason in every report; specific production budgets are tuning decisions to be justified and frozen before comparative runs.
+- Build separate tiny oracle fixtures (e.g., 4 people in teams of 2, 8 in teams of 4 and 12 in teams of 4) with brute-force enumeration, edge cases, constrained or infeasible inputs and deliberately redundant teams. The 24-person exact case is much larger than the tiny oracle and may be computationally demanding; use bounds, symmetry reduction and a feasible warm start. Exactness is a target, not a runtime promise.
+- Record target versus actual certified gap even when the solver misses the target. These are goals, not guaranteed results or deadlines.
 
 ## 6. Definition of done
 
