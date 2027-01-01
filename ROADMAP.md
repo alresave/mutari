@@ -270,6 +270,7 @@ The six-session structure below organizes the agreed work into testable mileston
 
 ### Session 1 — Objective and data contract
 
+- [x] Define standalone module architecture, file layout, versioned TypeScript interfaces and input/output/CLI contract (section 13).
 - [ ] Create standalone TypeScript package in `solver/`, with an offline build/test workflow on Node.
 - [ ] Implement synthetic questionnaire/vector fixtures, cosine similarity, deterministic input validation and feasible partition representation.
 - [x] Define the BCC v1 reference weights, scaling, edge cases and benchmark configuration in this roadmap.
@@ -774,3 +775,569 @@ In addition to section 11:
 - Publish comparisons at identical fixtures and explicitly matched node/strong/frontier budgets: (A) SA-only primal result with gap unavailable unless paired with a separately valid root bound; (B) B&B without SA using the same feasible starting partition (or no incumbent); (C) reference hybrid; (D) optional cheap-only vs ladder. Record root cheap/strong U, SA initial/best/verified L, improvement from B&B, global U, actual gap, nodes/expansions/strong passes/prunes, per-bound time, peak frontier/resident memory, runtime and stop reason. At deterministic checkpoints record certificate evolution, not just final objective. If the targets are missed, report that fact and bottlenecks, then justify any new relaxation, branching rule or larger budget as a versioned experiment. Do not select a different fixture or seed to make results look better.
 
 **Status:** hybrid integration, branching, bound scheduling, search budgets and termination policy specified; implementation, profiling, correctness validation and benchmark outcomes pending.
+
+## 13. Standalone solver architecture, TypeScript API and I/O contract (reference v1)
+
+This is the implementation blueprint for a new standalone package in `solver/`, beside the existing Angular/Supabase application. The application, its dependencies and database migrations remain untouched. The solver implements the frozen BCC v1 objective and search policies in sections 2, 3, 9–12. This section is a design contract, not evidence that these files or APIs already exist.
+
+### 13.1 Package and dependency boundaries
+
+Use TypeScript in strict mode, Node.js, ESM (`type: module`, NodeNext module/moduleResolution, target ES2022, explicit .js import specifiers), native typed arrays and Node built-ins only at runtime. Proposed initial toolchain: Node 22.16.0 and TypeScript 5.8.3; verify availability on the evaluation desktop before locking the exact toolchain and record the actual versions. Use a separate package.json, package-lock.json, tsconfig files and .node-version; no root Angular build changes, monorepo tooling, Deno, Docker, database, HTTP server, UI, LLM, native optimization library or external service. TypeScript and @types/node are development-only dependencies with exact versions pinned in the solver lockfile. Initial development dependency provisioning requires a permitted local cache or installation; after that the build/test/run workflow is offline. Compiled JavaScript runs on Node without node_modules runtime packages. Do not vendor dependencies or generated artifacts into the source submission.
+
+Use pure/deterministic core functions and explicit data ownership. The API boundary validates unknown input, copies and normalizes it once, then creates a run-scoped context with no shared mutable global state. Search owns mutable state, never mutates the caller's input, and emits copied immutable snapshots. No singleton RNG, implicit clocks or filesystem access inside objective, bounds or branching. Reusable immutable pair matrices can be shared within one run; incremental caches and frontier state are not shared across concurrent runs. Node built-ins for I/O, hashing, process clocks and worker orchestration belong at the boundary. A monotonic clock is injected only for optional interruption and observation, never for deterministic ranking or cooling.
+
+Dependency direction (arrows mean imports, not runtime control flow):
+
+```text
+cli / bench -> api/solve -> hybrid, validation, reporting
+hybrid -> annealing, bnb, incumbent, objective, certificate
+annealing -> incremental, rng, constraints, objective, incumbent
+bnb -> branch/frontier/budget, bounds, constraints, incumbent, certificate
+incremental -> objective/features, domain
+bounds -> objective/features, numeric, domain
+certificate -> numeric, independent-from-cache full certified scorer, domain
+constraints / objective -> domain, numeric as needed
+numeric / rng / domain -> no upstream imports
+test/oracle -> raw fixture + literals/spec; never production scoring/bounds/search helpers
+```
+
+The production certified scorer is independent of incremental caches, and the test oracle is independently implemented even from the production certified scorer. Avoid a dependency cycle between the incumbent store and annealing/B&B: pass a candidate and certificate into the store, never let the store call a search engine.
+
+### 13.2 Proposed file structure
+
+```text
+solver/
+  package.json               # private package, ISC if consistent with repo license
+  package-lock.json          # reproducible dev dependency lock
+  .node-version              # exact validated Node version
+  .gitignore                 # dist/, node_modules/, local reports
+  tsconfig.json              # strict shared compiler options
+  tsconfig.build.json        # src -> dist/src, declarations for public API
+  tsconfig.test.json         # src/test -> dist/test-build, separate compiled tests
+  README.md                  # setup, API, CLI and link to root ROADMAP
+  schemas/
+    solve-request.v1.schema.json
+    solve-outcome.v1.schema.json
+  src/
+    index.ts                 # stable public exports
+    domain/
+      types.ts               # public versioned types, IDs, requests, outcomes
+      constants.ts           # BCC v1 dimensionality, caps, rational weights
+      partition.ts           # representations, canonicalization, ownership
+      errors.ts              # structured validation/invariant error codes
+    api/
+      solve.ts               # validate, orchestrate, normalize results
+      score.ts               # validated reference partition scoring API
+      validate.ts            # unknown input -> normalized request or issues
+    constraints/
+      compile.ts             # supported declarative constraints -> indexes
+      feasibility.ts         # full check, conservative partial checks
+    numeric/
+      rational.ts            # BigInt rational operations and exact comparison
+      interval.ts            # conservative endpoints, arithmetic, refinement
+      sqrt.ts                # integer square root / cosine enclosures
+    objective/
+      features.ts            # integer responses, exact q, ordinary pair matrix
+      pair-intervals.ts       # conservative pair similarity endpoints
+      full-score.ts          # ordinary score recomputation
+      certified-score.ts     # full certified evaluation, no incremental caches
+      incremental.ts         # team stats, reverse map, preview/commit/rebase
+    bounds/
+      compatibility.ts       # C0/C1/C2
+      coverage.ts            # V0/V1/V2
+      redundancy.ts          # R0/R1/R2, conservative dual
+      ladder.ts              # parent cap, cheap/strong composition and tokens
+    search/
+      rng.ts                 # xorshift32, randBelow, shuffle
+      budget.ts              # deterministic counters and reservation semantics
+      incumbent.ts           # independently verified candidates, certified L
+      annealing.ts           # section 10 proposals, acceptance and cooling
+      branching.ts           # scarcity/MRV, symmetry and destination ordering
+      frontier.ts            # stable max-heap, active parent and pending leaves
+      branch-and-bound.ts    # best-bound loop with safe interruption
+      hybrid.ts              # stage orchestration and target checks
+    certificate/
+      global-bound.ts        # aggregate frontier and incumbent upper endpoints
+      gap.ts                 # exact/conservative relative and absolute gap
+      verify.ts              # feasibility + independently rescored incumbent,
+                           # internal certificate consistency checks
+    reporting/
+      canonical-json.ts      # stable normalization/serialization, BigInt codec
+      hash.ts                # SHA-256 fixture/config/trace hashes
+      report.ts              # result assembly, counters, diagnostics
+    cli/
+      main.ts                # parse flags, stdin/file, stdout/stderr
+      worker.ts              # isolated run, cooperative cancellation
+  bench/
+    generate-fixture.ts      # frozen independent dataset seeds and parameters
+    profiles.ts              # section 12 reference budgets for 24/100/500
+    run.ts                   # SA/B&B/hybrid/cheap comparison harness
+    fixtures/                # synthetic frozen fixtures and hash manifest
+  test/
+    fixtures/                # tiny synthetic cases, literal golden expectations
+    unit/
+    oracle/                  # independent exhaustive enumeration/reference score
+    bounds/
+    incremental/
+    annealing/
+    hybrid/                  # branching, frontier, budget and interruption audit
+    contract/                # validation, CLI, schema and serialization roundtrip
+    repro/                   # fresh-process trace/hash equivalence
+  scripts/
+    run-tests.mjs            # deterministic discovery of compiled Node tests
+```
+
+Filenames are the proposed target layout, not a request to implement every file in one session. Start with domain/numeric/validation/full scorer and oracle, then cheap B&B, stronger bounds, incremental SA, hybrid/CLI and benchmark evidence. Tests for each layer land with that layer. Keep sensitive/private fixture data out of the repo; do not copy the original questionnaire database.
+
+### 13.3 Public TypeScript request and partition interfaces
+
+The first public version is JSON-compatible, schemaVersion=1, objectiveVersion="bcc-v1", searchVersion="hybrid-v1" (the single frozen v1 policy also covers baseline-only modes). Version incompatible changes rather than silently reinterpret inputs. Integer IDs are opaque synthetic identifiers, not database IDs. The baseline accepts an arbitrary ordering of unique nonnegative safe-integer IDs, but all internal person priority uses normalized ascending IDs before the configured ranking. Team capacities are ordered, each >=2, summing to the number of people. Reference supported pool limit is 500; tiny instances are legal beginning at N=2. This limit is an initial contract, not a mathematical restriction.
+
+```ts
+export type PersonId = number;
+export type SlotId = number;  // zero-based index into capacities
+export type Response = -2 | -1 | 0 | 1 | 2;
+export type SolverMode = "annealing" | "branch-and-bound" | "hybrid";
+export type TeamMode = "unlabeled" | "labeled";
+
+export interface PersonInput {
+  readonly id: PersonId;
+  readonly responses: readonly Response[]; // exactly 64, nonzero norm
+  readonly roles?: readonly string[];     // optional synthetic role tokens
+}
+
+export interface PersonPair {
+  readonly a: PersonId;
+  readonly b: PersonId;
+}
+
+export interface FixedAssignment {
+  readonly person: PersonId;
+  readonly slot: SlotId;
+}
+
+export interface RoleQuota {
+  readonly slot: SlotId;
+  readonly role: string;
+  readonly min: number;
+  readonly max: number;
+}
+
+export interface ConstraintsInput {
+  readonly mustLink?: readonly PersonPair[];
+  readonly cannotLink?: readonly PersonPair[];
+  readonly fixedAssignments?: readonly FixedAssignment[];
+  readonly roleQuotas?: readonly RoleQuota[];
+}
+
+export type SlotPartition = readonly (readonly PersonId[])[];
+
+export interface SearchBudgets {
+  readonly annealingAttempts: number;
+  readonly nodeChecks: number;
+  readonly expansions: number;
+  readonly strongPasses: number;
+  readonly liveRecords: number;
+}
+
+export interface SearchConfig {
+  readonly mode: SolverMode;
+  readonly seed: number; // nonzero uint32, no implicit coercion
+  readonly budgets: SearchBudgets;
+  readonly boundPolicy: "cheap" | "ladder";
+  readonly target: { readonly kind: "exact" } |
+    { readonly kind: "relative-percent"; readonly threshold: number };
+}
+
+export interface SolveRequest {
+  readonly schemaVersion: 1;
+  readonly objectiveVersion: "bcc-v1";
+  readonly searchVersion: "hybrid-v1";
+  readonly people: readonly PersonInput[];
+  readonly capacities: readonly number[];
+  readonly teamMode: TeamMode;
+  readonly constraints?: ConstraintsInput;
+  readonly initialPartition?: SlotPartition;
+  readonly search: SearchConfig;
+}
+
+export type CanonicalPartition =
+  | { readonly mode: "unlabeled";
+      readonly teams: readonly (readonly PersonId[])[] }
+  | { readonly mode: "labeled";
+      readonly teams: readonly {
+        readonly slot: SlotId;
+        readonly members: readonly PersonId[];
+      }[] };
+```
+
+Semantics and normalization:
+- The response array consists of eight ordered blocks of eight integer responses. No precomputed arbitrary vectors, pair scores, names, emails or natural-language attributes accepted in v1; derive all q and pair similarities internally. Reject any all-zero vector. Freeze weights/cap/saturation under bcc-v1, not additional mutable JSON fields.
+- In an input SlotPartition, each list corresponds to the original capacity slot index; validate shape, uniqueness, completeness and constraints. The output uses a different canonical representation: members sorted numerically; for unlabeled teams sort by (capacity, lexicographic members), for labeled teams preserve slot identities in increasing slot order. Consumers must not treat unlabeled output order as a fixed slot mapping. Internal warm starts may keep slot order and canonical key separately.
+- mustLink means two known different persons must share a team; cannotLink means they must occupy distinct teams. Compile must-link connected components for safe feasibility checks; do not accidentally prune a partial team merely because a must-link partner is still unassigned. fixedAssignments and roleQuotas refer to concrete slots and require teamMode="labeled" for nonempty slot-specific constraints. Quotas count people who possess the named role; one person may count toward different roles when explicitly listed. min/max are inclusive integers in [0,capacity]. Duplicate roles/pairs/quota keys/fixed person assignments are rejected, not interpreted via last-write-wins. Normalize pair order (min,max). Role tokens are nonempty synthetic ASCII identifiers (letters/digits/underscore/hyphen, max 64 chars); matching is case-sensitive. No speculative constraint type or executable predicate in v1. Unimplemented constraint support in an interim milestone must return UNSUPPORTED_CONSTRAINT instead of ignoring it. Empty constraints are the baseline benchmark. Logically contradictory but well-formed requests (e.g., must-link and cannot-link across the same component) are valid-but-infeasible, not malformed.
+- Optional roles/constraints default to empty lists/object and are normalized consistently. If supplied initialPartition is invalid, reject it explicitly; for constrained annealing/hybrid without an initial partition, use only a documented deterministic feasible constructor when implemented. Otherwise skip the heuristic with a reported initialization status; hybrid/B&B can search from the root without an incumbent. SA-only returns no feasible solution found rather than proven infeasible. Unconstrained initialization uses section 10.1.
+- Work caps are nonnegative safe integers (liveRecords >=1 for a solve request, even when nodeChecks=0; a zero-cap internal test may reject before allocating root). Annealing attempts 0 means skip proposals; one attempt uses T0; for B>=2 use section 10.3 exactly. Unused mode-specific budgets do not cause work; report zero actual use. Relative target threshold is finite and strictly positive, with strict below comparison; to request zero use kind="exact". An exact target requires literal certified gap zero for the benchmark target flag; a proven optimal partition with a positive numerical enclosure is separately reported. For reference 24/100/500 use the frozen profiles of section 12; user-provided budgets are custom runs. A pure SA mode never reports a certified search optimum based on its trajectory; it can provide only its feasible certified score unless an explicitly separate valid bound run supplies U.
+- Validate from unknown with no implicit string-to-number conversions or ignored unknown keys. Reject malformed JSON, unsupported version, incomplete fields, nonfinite values, unsafe integers, duplicate IDs, invalid shapes or references. Report field paths using JSON Pointer (e.g., /people/2/responses/63), error code and safe message; do not echo personal data. Strict JSON duplicate object keys must be rejected in the CLI parser before normalizing (implement raw-key detection or a strict parser using no runtime dependency). Internal API objects cannot contain literal duplicate own keys; other duplicate semantic entries must be checked.
+- Normalize accepted ID/role/constraint lists deterministically while preserving response array order, ordered capacities and the presence/value of the initial partition. Use canonical UTF-8 JSON without whitespace, lexicographically sorted object keys, semantically ordered arrays, and explicit normalized defaults. fixtureHash=SHA-256 of normalized people, capacities, team mode and constraints; requestHash=SHA-256 of canonical complete normalized request (including initial partition, mode and search settings). Runtime/build/version fingerprint is separate. No ambient environment, timing or path participates in fixture generation.
+
+### 13.4 Output types and certificate semantics
+
+Never serialize IEEE Infinity, NaN, undefined or raw BigInt. For public certificates, serialize exact rational endpoints even if a production interval engine uses fixed-point integers/other conservative arithmetic. The numerator and positive denominator are canonical base-10 integer strings, reduced by gcd; zero is "0"/"1" and no signs on denominators. Compare endpoints rationally; any user-facing decimal rendering is derived and outward-rounded, not used for certification.
+
+```ts
+export interface RationalJSON {
+  readonly numerator: string;
+  readonly denominator: string;
+}
+
+export interface ScoreInterval {
+  readonly lower: RationalJSON;
+  readonly upper: RationalJSON;
+}
+
+export interface ComponentScore {
+  readonly compatibility: number; // sum of normalized team terms
+  readonly coverage: number;
+  readonly redundancy: number;
+  readonly total: number;         // BCC sum at the v1 objective scale
+}
+
+export interface FeasibleIncumbent {
+  readonly partition: CanonicalPartition;
+  readonly ordinaryScore: ComponentScore;
+  readonly certifiedScore: ScoreInterval;
+}
+
+export type Gap =
+  | { readonly kind: "finite";
+      readonly absolute: RationalJSON;
+      readonly relativePercent: RationalJSON }
+  | { readonly kind: "undefined-relative";
+      readonly absolute: RationalJSON; readonly reason: "ZERO_LOWER_BOUND" }
+  | { readonly kind: "unavailable";
+      readonly reason: "NO_INCUMBENT" | "NO_GLOBAL_BOUND" | "INFEASIBLE" };
+
+export interface CertificateSummary {
+  readonly lower: RationalJSON | null; // incumbent lower endpoint, never fake 0
+  readonly upper: RationalJSON | null; // GLOBAL upper bound, not incumbent.upper
+  readonly gap: Gap;
+  readonly proof: "none" | "gap-bounded" | "optimal-partition" |
+    "optimal-exact-gap" | "infeasible-proven";
+  readonly targetMet: boolean;
+}
+
+export type StopReason =
+  | "OPTIMAL_CERTIFIED" | "OPTIMAL_PARTITION_WITH_ENCLOSURE"
+  | "GAP_TARGET_MET" | "INFEASIBLE_PROVEN" | "NUMERIC_INTERVAL_REMAINING"
+  | "NODE_CHECK_LIMIT" | "EXPANSION_LIMIT" | "FRONTIER_LIMIT"
+  | "TIME_LIMIT" | "MEMORY_LIMIT" | "CANCELLED"
+  | "ANNEALING_BUDGET_COMPLETE" | "NO_INITIAL_FEASIBLE_PARTITION";
+
+export interface AnnealingStats {
+  readonly initialization: "feasible" | "not-found" | "not-run";
+  readonly initialScore: number | null;
+  readonly currentScore: number | null;
+  readonly bestScore: number | null;
+  readonly attempted: number;
+  readonly feasible: number;
+  readonly accepted: number;
+  readonly rejectedFeasible: number;
+  readonly invalid: number;
+  readonly acceptedDownhill: number;
+  readonly finalTemperature: number | null;
+  readonly finalRngState: number | null;
+  readonly traceHash: string | null;
+}
+
+export interface BranchStats {
+  readonly nodeChecks: number;
+  readonly nodeChecksCompleted: number;
+  readonly heapPops: number;
+  readonly expansions: number;
+  readonly strongPasses: number;
+  readonly terminalLeaves: number;
+  readonly prunedInfeasible: number;
+  readonly prunedDominated: number;
+  readonly symmetrySkipped: number;
+  readonly peakLiveRecords: number;
+  readonly frontierRecords: number;
+  readonly activeParents: number;
+  readonly pendingNumericLeaves: number;
+  readonly rootCheapUpper: RationalJSON | null;
+  readonly rootStrongUpper: RationalJSON | null;
+  readonly traceHash: string | null;
+}
+
+export interface RunMetadata {
+  readonly schemaVersion: 1;
+  readonly objectiveVersion: "bcc-v1";
+  readonly searchVersion: "hybrid-v1";
+  readonly prngVersion: "xorshift32-v1";
+  readonly fixtureHash: string;
+  readonly requestHash: string;
+  readonly buildId: string;
+  readonly nodeVersion: string;
+  readonly typescriptVersion: string;
+  readonly normalizedSearch: SearchConfig;
+  readonly wallTimeLimitMs: number | null;
+}
+
+export interface RunMeasurements {
+  readonly elapsedMs: number;
+  readonly peakRssBytes: number | null; // only if actually sampled
+  readonly boundElapsedMs: Readonly<Record<string, number>>;
+}
+
+export interface ValidationIssue {
+  readonly code: string;
+  readonly path: string;
+  readonly message: string;
+}
+
+export interface SearchResultBase {
+  readonly kind: "result";
+  readonly reason: StopReason;
+  readonly metadata: RunMetadata;
+  readonly annealing: AnnealingStats;
+  readonly branchAndBound: BranchStats;
+  readonly measurements: RunMeasurements;
+}
+
+export type SolveResult = SearchResultBase & (
+  | { readonly status: "feasible";
+      readonly incumbent: FeasibleIncumbent;
+      readonly certificate: CertificateSummary }
+  | { readonly status: "no-feasible-found";
+      readonly incumbent: null;
+      readonly certificate: CertificateSummary }
+  | { readonly status: "infeasible-proven";
+      readonly incumbent: null;
+      readonly certificate: CertificateSummary }
+);
+
+export type SolveOutcome = SolveResult |
+  { readonly kind: "error"; readonly schemaVersion: 1;
+    readonly error: { readonly code:
+      "INPUT_INVALID" | "UNSUPPORTED_VERSION" | "UNSUPPORTED_CONSTRAINT" |
+      "INVARIANT_FAILED" | "IO_ERROR" | "INTERNAL_ERROR";
+      readonly issues: readonly ValidationIssue[] } };
+```
+
+Cross-field invariants (schema plus runtime checks):
+- A feasible result has independently checked membership/constraints and an interval enclosing that partition's BCC. certificate.lower equals the retained certified incumbent lower endpoint; if certificate.upper exists it is the global upper endpoint and is >= lower and >= the incumbent's true score (it may be tighter than the incumbent's own loose upper enclosure if independently justified). The aggregation policy of section 12 normally includes incumbent.upper. A pure SA run can have lower but no global upper; its gap is unavailable, proof="none", targetMet=false.
+- For bounded feasible results, absolute=U-L. For L!=0 relativePercent=100*(U-L)/abs(L), exactly represented or conservatively enclosed as an upper endpoint. When U=L=0, both gaps are exactly zero. When L=0<U, kind="undefined-relative" and report the absolute gap, never a fabricated zero or JSON Infinity. Match comparison in section 2.3; use exact endpoints to check strict target thresholds (parse threshold's canonical decimal into a rational). For no incumbent, lower=null, gap unavailable; upper may be a valid global ceiling. For proven infeasible, incumbent/lower/upper=null, gap unavailable and proof="infeasible-proven", targetMet=false.
+- proof="optimal-exact-gap" iff a feasible certified equality L=U supports it; proof="optimal-partition" is reserved for a separately sound dominance/exhaustion proof with remaining numeric enclosure. proof="gap-bounded" means a valid global interval exists, not that the requested threshold was met. A feasible result with reason GAP_TARGET_MET requires strict certified target satisfaction; OPTIMAL_PARTITION_WITH_ENCLOSURE may have targetMet=false. Exhaustion with unresolved numeric ambiguity must not be called optimum. Do not encode an error as a successful result or provide a newly unverified certificate after an invariant failure.
+- Hashes use lowercase 64-character SHA-256 hex or null where the corresponding stage never ran. Counters are actual safe integers, including skipped stages (zero work). Unused measurements are null or empty maps; do not invent peaks, metadata or timing. Build ID is the actual commit/build fingerprint available at build/run time; record "unknown" if unavailable, and reject unknown build/runtime identity for reproducibility evidence. Deterministic comparison excludes measurements and wall-clock timestamp; same request, build, numeric/backend configuration, pinned runtime and work budget must reproduce deterministic fields and trace hashes. Time-limit runs are separately classified.
+- CertificateSummary is a report of the solver-maintained mathematical bound and proof status. Independently verifying membership, incumbent score and arithmetic is possible through the public API; validating global U requires trusted bound derivations and search coverage (or a separate complete proof log/replay). A signed-looking JSON, hash or verifier returning valid does not independently prove global optimality. Export full proof traces only as explicitly versioned future functionality; current trace hashes are regression evidence, not stand-alone proof objects.
+
+### 13.5 Public functions and internal interfaces
+
+Expose only the stable API through src/index.ts, with declaration generation. Accept unknown at external entry points to force runtime validation, even when callers have TypeScript types. Public calls are synchronous and CPU-bound. Worker-based integration is recommended for UI/server consumers and required for CLI cooperative cancellation. No background services, singleton state or async network dependency. Public progress callbacks receive copies, not mutable core state; callbacks must not drive search ordering, and callback errors become explicit failures.
+
+```ts
+export interface ProgressSnapshot {
+  readonly phase: "prepare" | "annealing" | "branch-and-bound" | "done";
+  readonly annealingAttempts: number;
+  readonly nodeChecks: number;
+  readonly lower: RationalJSON | null;
+  readonly upper: RationalJSON | null;
+  readonly gap: Gap;
+}
+
+export interface RunOptions {
+  readonly shouldCancel?: () => boolean; // checked at safe work boundaries
+  readonly onProgress?: (value: ProgressSnapshot) => void;
+  readonly wallTimeLimitMs?: number; // optional operational guard, none by default
+}
+
+export type ValidationResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly issues: readonly ValidationIssue[] };
+
+export interface ScoreRequest {
+  readonly schemaVersion: 1;
+  readonly objectiveVersion: "bcc-v1";
+  readonly people: readonly PersonInput[];
+  readonly capacities: readonly number[];
+  readonly teamMode: TeamMode;
+  readonly constraints?: ConstraintsInput;
+  readonly partition: SlotPartition;
+}
+
+export interface IncumbentCheck {
+  readonly status: "verified" | "invalid" | "inconclusive";
+  readonly feasible: boolean;
+  readonly independentOrdinaryScore: ComponentScore | null;
+  readonly independentScoreInterval: ScoreInterval | null;
+  readonly issues: readonly ValidationIssue[];
+}
+
+export declare function validateRequest(input: unknown):
+  ValidationResult<SolveRequest>;
+
+export declare function solve(input: unknown, options?: RunOptions):
+  SolveOutcome;
+
+export declare function scorePartition(input: unknown):
+  ValidationResult<FeasibleIncumbent>;
+
+export declare function verifyIncumbent(
+  input: unknown, candidate: unknown
+): IncumbentCheck;
+```
+
+scorePartition validates a ScoreRequest and scores the proposed feasible partition without any search. verifyIncumbent accepts a SolveRequest or ScoreRequest context and an untrusted candidate; it independently canonicalizes, validates and scores the partition, checks reported ordinary score and claimed incumbent enclosure against the documented numeric contract, reports discrepancies or inconclusive numeric checks explicitly (status="inconclusive" is not a verification pass), and does **not** assert that a global search bound is valid. Use the independent test oracle for algorithm verification in tiny instances, not the public scoring API as its expected-value generator.
+
+Internal interfaces (illustrative names; keep these private so optimized layout can change):
+
+```ts
+interface Rational { readonly n: bigint; readonly d: bigint }
+interface Interval { readonly lo: Rational; readonly hi: Rational }
+
+interface PreparedProblem {
+  readonly ids: readonly PersonId[];  // sorted, dense index 0..N-1
+  readonly capacities: readonly number[];
+  readonly teamMode: TeamMode;
+  readonly responses: Int8Array;      // N*64, row-major
+  readonly qNumerators: Uint8Array;   // N*8, range 0..32, denominator 32
+  readonly ordinaryPairs: Float64Array; // N*N, normalized cosine; diagonal 0 for sums
+  readonly pairBounds: readonly Interval[]; // logical N*N interface
+  readonly constraints: CompiledConstraints;
+}
+
+type CompiledConstraints = unknown; // opaque module-private compiled structure
+
+interface MutablePartition {
+  readonly personAtSlot: Int32Array; // dense person indices, contiguous teams
+  readonly slotOfPerson: Int32Array;
+  readonly teamOfPerson: Int32Array;
+  readonly offsets: Int32Array;
+}
+
+interface TeamStats {
+  readonly pairSum: number;
+  readonly loadNumerators: Uint32Array; // 8 exact sums
+  readonly histograms: Uint16Array; // 8*33 counts; N<=500
+  readonly maxima: Uint8Array;     // q numerator indices
+  readonly score: number;
+}
+
+interface SwapPreview {
+  readonly revision: number;        // partition/stats epoch
+  readonly firstSlot: number;
+  readonly secondSlot: number;
+  readonly delta: number;
+  // actual implementation also stores staged affected-team changes
+}
+
+interface IncrementalState {
+  preview(firstSlot: number, secondSlot: number):
+    SwapPreview | null; // null if invalid/infeasible
+  commit(preview: SwapPreview): void;
+  verifyAndRebase(): void;
+  snapshot(): SlotPartition;
+}
+
+interface BoundResult {
+  readonly compatibilityUpper: Rational;
+  readonly coverageUpper: Rational;
+  readonly redundancyLower: Rational;
+  readonly upper: Rational; // safe aggregate, parent-capped
+  readonly pass: "cheap" | "strong";
+}
+
+interface SearchNode {
+  readonly path: readonly SlotId[]; // replay using deterministic person selection
+  readonly depth: number;
+  readonly creationSequence: number;
+  readonly bound: Rational;
+  readonly strengthened: boolean;
+  // immutable or reconstructible assignments and partial statistics
+}
+```
+
+CompiledConstraints is an opaque placeholder for an actual typed private interface, not permission to use any/unsafe casts. Dense indices never escape public membership output. Logical pairBounds may be implemented with packed/shared rational endpoint storage rather than allocating N*N objects; include an accessor with explicit ownership. Diagonal sentinel is only for self-excluded sums, not mathematical cosine of a vector with itself. Typed arrays are mutable despite readonly properties; encapsulate them, do not hand writable backing buffers to consumers. Previews are single-use, revision-bound and must not be externally forgeable; stale, foreign or double-committed preview is an invariant error. Rejected preview is dropped without mutation. Rebase increments the revision. Store integer histogram counts and loads exactly, ordinary pair sums as float64; keep certificate arithmetic separate.
+
+Implement independent constraint checks, cheap/strong bounds and incumbent certification as explicit functions over a prepared problem and the appropriate immutable snapshot. Use a comparator that compares Rational by exact cross multiplication rather than Number conversion to order U. Add a single frontier ownership API for register/retire so it is impossible to discard an active parent on interruption. Budget tokens have explicit reserve/complete semantics; do not hide RNG or branch work in incidental getters. No cache/ranking value of type number may be assigned to a certified Rational without a proven enclosure conversion.
+
+### 13.6 CLI, schemas and offline workflow
+
+Expose a thin CLI (not a web server). Proposed commands after compiling:
+
+```sh
+cd solver
+npm ci --offline                  # requires previously provisioned dependency cache
+npm run build
+node dist/src/cli/main.js solve --input request.json --output result.json
+node dist/src/cli/main.js solve --input - --output - --time-limit-ms 300000
+node dist/src/cli/main.js score --input score-request.json --output -
+node dist/src/cli/main.js verify --input verification-request.json --output -
+npm test
+npm run test:exhaustive
+npm run test:repro
+npm run bench -- --size 24 --mode hybrid
+```
+
+Use npm ci without offline flag only for initial explicitly permitted provisioning; do not assume the desktop has internet/cache. If provisioning is unavailable, report the missing dev toolchain rather than silently changing runtime or package versions. The build scripts invoke the pinned local compiler; tests compile separately, and scripts/run-tests.mjs uses node built-ins to deterministically discover selected compiled test files and invoke node --test. No runtime package installation or network on solve/score/verify.
+
+For solve, request JSON is the contract in 13.3; '-' means stdin or stdout. --time-limit-ms is the only operational timing override in v1 (positive safe integer), recorded in metadata; no parameter overrides hidden in environment variables. score uses ScoreRequest; verify uses {context: SolveRequest|ScoreRequest, candidate: FeasibleIncumbent}, and returns the IncumbentCheck result, not a proof of global optimality. No input rewriting or overwrite of an existing output file without an explicit --overwrite flag; reject input/output collision. Write output files atomically via same-directory temporary file then rename. Standard output contains exactly one machine-readable JSON result with trailing newline when output is '-'; progress/diagnostics go to stderr, no debug logs interleaved with JSON. Errors use the versioned error envelope for solve, with documented structured validation errors for score/verify and CLI I/O failures. CLI parent runs CPU-bound solve in a Node worker, handles SIGINT, sets a shared atomic cancellation flag, and waits for the worker's cooperative safe checkpoint and final result. A forced kill or crash can lose the result; do not promise a recoverable certificate without an actual safe checkpoint. No synchronous-main-thread AbortSignal promise; direct API shouldCancel must be safe/pollable, and a time guard uses an injected monotonic clock only for stopping.
+
+Exit codes: 0 for a valid result satisfying the command contract (including a feasible budget-limited solve or proven infeasibility; inspect status/reason/targetMet, not exit code alone); 2 for invalid input/unsupported schema/constraints/arguments or a failed or inconclusive incumbent verification; 3 for I/O/internal/invariant error; 4 for a valid no-feasible-found result; 130 for SIGINT cancellation with partial/no incumbent (preserve safely returned result). An unmet benchmark target is reflected in the benchmark report and a nonzero benchmark gate exit (proposed 5), not a generic solver error. Distinguish cancelled for budget/operational reasons from proven infeasibility.
+
+Commit JSON Schema draft 2020-12 for request and outcome, including additionalProperties:false, literal version values, length/enum constraints, rational string patterns, nullable bounds, and discriminated union shapes. Schemas are documentation and interoperable validation artifacts; TypeScript runtime validation performs cross-field and mathematical constraints that schemas cannot express (e.g. capacities sum, nonzero norm, role/ID references, bounds/gap invariants). Maintain score/verify contract definitions in the schemas or separate schemas when implemented. Test schema examples with the runtime parser and serializer; no external JSON Schema validation engine at runtime. A failed validation must not trigger any optimization.
+
+### 13.7 Example contract and implementation gates
+
+Construct the four-person golden request from section 11 without real personal data (the JSON produced by serializing this object is the CLI input; each response vector has exactly 64 entries):
+
+```ts
+const positive = Array<Response>(64).fill(2);
+const negative = Array<Response>(64).fill(-2);
+const example: SolveRequest = {
+  schemaVersion: 1, objectiveVersion: "bcc-v1", searchVersion: "hybrid-v1",
+  people: [
+    { id: 0, responses: positive }, { id: 1, responses: positive },
+    { id: 2, responses: negative }, { id: 3, responses: negative }
+  ],
+  capacities: [2, 2], teamMode: "unlabeled",
+  search: {
+    mode: "hybrid", seed: 20270101, boundPolicy: "ladder",
+    budgets: { annealingAttempts: 100, nodeChecks: 100,
+               expansions: 100, strongPasses: 100, liveRecords: 100 },
+    target: { kind: "exact" }
+  }
+};
+```
+
+Expected mathematical core for that fixture if search certifies the optimum (illustrative fields only, not an actual run or the entire response; real output includes metadata, statistics and measurements):
+
+```json
+{
+  "kind": "result",
+  "status": "feasible",
+  "reason": "OPTIMAL_CERTIFIED",
+  "incumbent": {
+    "partition": {"mode":"unlabeled","teams":[[0,1],[2,3]]},
+    "ordinaryScore":{"compatibility":2,"coverage":1,"redundancy":1,"total":1.1},
+    "certifiedScore":{
+      "lower":{"numerator":"11","denominator":"10"},
+      "upper":{"numerator":"11","denominator":"10"}
+    }
+  },
+  "certificate": {
+    "lower":{"numerator":"11","denominator":"10"},
+    "upper":{"numerator":"11","denominator":"10"},
+    "gap":{"kind":"finite",
+           "absolute":{"numerator":"0","denominator":"1"},
+           "relativePercent":{"numerator":"0","denominator":"1"}},
+    "proof":"optimal-exact-gap",
+    "targetMet":true
+  }
+}
+```
+
+The ordinary floating-point total is illustrative and may differ by rounding; rational expectations are exact. Preserve canonical ordering, declared versions and all counters. Contract tests must cover valid fixture and invalid variants, both team modes, optional constraints, invalid initial partition, seed/range validation, zero proposal/node budgets, exact/undefined/unavailable gap, proven infeasibility, no-feasible-found, cancellation, unknown version/fields, canonical JSON roundtrip and stable hashes under input person reordering. Exercise CLI stdin/stdout, output collision protection, structured failures and fresh-process reproducibility. Test that typed-array mutation or stale preview cannot corrupt immutable prepared input or another run. The independent oracle tests must inspect all exposed feasibility, objective and certificate invariants without importing their production implementations.
+
+Add package build/typecheck/test scripts and an API declaration test early in Session 1. Implement the schemas and fixtures alongside the API; revise explicitly if code evidence demands it. Keep README concise with API examples, benchmark profiles and results linked to this roadmap. Document the actual license consistently with the repository; do not introduce or remove third-party rights notices. No source implementation, package installation, publication to npm, test execution or application integration is implied by this specification.
+
+**Status:** module boundaries, file structure, public/internal interfaces, input validation, output certificate format, CLI and contract tests specified; implementation and verification are pending.
