@@ -5,6 +5,10 @@ The production web client uses Supabase Auth, Postgres and Edge Functions. Simil
 results are experimental descriptions of answers, not validated predictions of performance,
 relationship outcomes or hiring suitability.
 
+## Mutari BCC — planned partition solver
+
+The evaluation roadmap defines a standalone TypeScript/Node team-partition solver with a non-pairwise BCC objective, branch-and-bound, seeded annealing and certified optimality gaps. See the [BCC implementation roadmap and acceptance criteria](ROADMAP.md). The solver is planned separately from the current application; the benchmark targets are not yet achieved results.
+
 ## Current application
 
 - Production: https://mutari-iota.vercel.app
