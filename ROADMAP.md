@@ -1341,3 +1341,140 @@ The ordinary floating-point total is illustrative and may differ by rounding; ra
 Add package build/typecheck/test scripts and an API declaration test early in Session 1. Implement the schemas and fixtures alongside the API; revise explicitly if code evidence demands it. Keep README concise with API examples, benchmark profiles and results linked to this roadmap. Document the actual license consistently with the repository; do not introduce or remove third-party rights notices. No source implementation, package installation, publication to npm, test execution or application integration is implied by this specification.
 
 **Status:** module boundaries, file structure, public/internal interfaces, input validation, output certificate format, CLI and contract tests specified; implementation and verification are pending.
+
+## 14. Detailed six-session implementation plan (reference v1)
+
+This is the execution backlog, not a record of completed code. The earlier design sections and Session 1–6 overview remain the authoritative objective, numeric, search and API contracts. The six sessions below have stable task IDs and explicit dependencies/gates; close a task only after its implementation, tests and review evidence are committed. No date or duration guarantee is implied. Track each session as a GitHub issue/project item (the detailed checklists below are the task breakdown); preserve IDs if moving items or adding follow-ups. Start every issue as Todo. Do not submit the evaluation or implement unrelated app changes in these planning tasks.
+
+### 14.1 Dependency graph and execution rules
+
+```text
+S1 -> S2 -> S3 --\
+ |                 +--> S5 -> S6
+ +--> S4 ---------/
+       ^
+       S2 oracle (verification dependency)
+```
+
+Run the six agreed sessions in order for the evaluation workflow, even where independent implementation could proceed earlier. S4 can be designed after S1 but needs the S2 oracle before closure; S5 is blocked by S2/S3/S4. S6 is blocked by S5 evidence. The critical gates are numeric validity, independent oracle agreement, admissibility and safe frontier coverage, differential/reproducibility correctness, then performance evidence. If an earlier gate fails, unblock it before progressing. Correctness is mandatory; the three gap objectives are empirical engineering targets, not excuses to falsify certificates.
+
+### 14.2 Session 1 — Foundation: objective, numeric core and data contract
+
+**Dependencies:** None; sections 2 and 13 are the frozen design inputs.
+
+| ID | Task | Implementation / evidence |
+| --- | --- | --- |
+| S1.1 | Bootstrap standalone package | Pin available Node/TypeScript/@types/node versions; create solver/package.json, lockfile, strict ESM tsconfig, .node-version, .gitignore, build/typecheck/test scripts and minimal exports. Verify offline build after dependency provisioning; keep root Angular/Supabase unchanged. |
+| S1.2 | Implement domain and validation | Create versioned request/response types, constants, canonical partition and structured validation. Validate 64 responses, unique IDs, capacities, seeds, role/constraint references, malformed vs infeasible cases; normalize canonical fixture/request hash inputs. |
+| S1.3 | Implement conservative numeric primitives | Implement BigInt rational reduction/comparison, integer square root and sign-aware interval endpoints for normalized cosine. Test exact square roots, negative dot products, precision refinement, zero and boundary cases. |
+| S1.4 | Implement raw features and full scoring | Build dense index, q numerators, ordinary pair and conservative pair accessors; implement ordinary full score plus independent-from-cache certified scoring and feasibility checks. Add exact golden examples and edge cases. |
+| S1.5 | Define schema/API skeleton and fixtures | Add request/outcome schemas, scorePartition and verifyIncumbent stubs or functional score-only entry points with explicit unsupported-search status; commit synthetic goldens and reproducible fixture generator with literal checks. Never emit fabricated solve outcomes. |
+
+**Deliverables:** Buildable standalone TypeScript package, validated request/partition, synthetic fixtures, ordinary and conservative scoring, unit/contract test report.
+
+**Acceptance gates:**
+- [ ] Typecheck/build and fast tests succeed on recorded runtime with no runtime dependencies or database/network.
+- [ ] Four-person golden partition scores 11/10 vs 3/5 exactly; identical vectors tie as in §11; all malformed cases reject, and every certified score encloses independent expected truth.
+- [ ] Numerical primitive tests cover zero/negative/irrational and rational cases; deterministic canonicalization and hashes pass; application files remain unmodified.
+
+### 14.3 Session 2 — Independent oracle and exact branch-and-bound
+
+**Dependencies:** S1 complete: domain, validated features, numeric contract, full scoring.
+
+| ID | Task | Implementation / evidence |
+| --- | --- | --- |
+| S2.1 | Implement test-only exhaustive oracle | Enumerate unlabeled partitions via smallest-ID anchor and labeled slots separately; independently validate/score from raw responses, exact rational/enclosure truth and leaf counts. No production score, cache, bound or pruning imports. |
+| S2.2 | Implement constraints and branching | Compile supported pair/slot/role constraints; implement partial checks, scarcity/MRV, safe empty-slot symmetry, stable child ordering and canonical partition. When a constraint is unsupported return explicit error. |
+| S2.3 | Implement cheap admissible bound | Implement C0/V0/R0, equal-size R1 and parent ceiling using conservative arithmetic; test complete nodes and component inequalities against oracle completions. |
+| S2.4 | Implement frontier, budgets, incumbent and exact search | Stable best-bound heap, immutable/reconstructible state, certified incumbent updates, checked tokens, active-parent registration, terminal scoring and global L/U. Provide B&B-only mode with no SA; handle no incumbent, zero budgets, proven infeasibility and interrupted expansions. |
+| S2.5 | Test search coverage and pruning | Compare no-prune branch leaves to oracle counts/keys, independently audit every selected pruned node, test tied optima, unequal capacities, constraints and deterministic budget prefixes; refine or report numerical ambiguity explicitly. |
+
+**Deliverables:** Standalone exact/budgeted B&B baseline, independent exhaustive oracle, conservative certificates and reproducible tiny-instance test evidence.
+
+**Acceptance gates:**
+- [ ] Oracle counts 3, 15, 35, 1,575 and 5,775 on specified N=4/6/8/10/12 cases; exact rational optimum agreement, no unsupported optimality claims on ambiguous intervals.
+- [ ] All designated cheap-bound partial-node and pruning audits pass; independently checked feasibility and L<=OPT<=U at each forced interruption.
+- [ ] Symmetry/non-symmetry runs agree on objective and feasible coverage; budget/memory accounting and error/infeasibility distinctions pass.
+
+### 14.4 Session 3 — Advanced admissible bounds and certified arithmetic
+
+**Dependencies:** S2 complete: baseline search, oracle, bound/certificate primitives.
+
+| ID | Task | Implementation / evidence |
+| --- | --- | --- |
+| S3.1 | Implement compatibility C1/C2 | Top-k pair and degree-capacity upper bounds with correct final-size denominators, stable ordering and outward-safe arithmetic; retain valid C0 minimum. |
+| S3.2 | Implement coverage V1/V2 | Residual-slot and global distinct-winner upper bounds with correct capped maxima and candidate accounting. |
+| S3.3 | Implement redundancy R0/R1/R2 | Sorted feasible load intervals, Jensen only for equal sizes, box-constrained convex water-filling dual and deterministic rational bracket/bisection; use downward-safe dual rather than primal estimate. |
+| S3.4 | Integrate bound ladder and refinement | Cheap/strong reservations, stable reinsertion, parent caps, early domination, 24 bisection steps, precision policy and interruption-safe state. Instrument each bound and maintain valid U for partial work. |
+| S3.5 | Run bound audits and ablation | Check every designated tiny-node completion against individual and combined bounds; test dominance where proven, numeric edge cases and constrained relaxed candidate sets. Compare root/node bounds and pruning against cheap-only baseline on same fixtures. |
+
+**Deliverables:** C0–C2, V0–V2, R0–R2 ladder, proof-linked implementation, exhaustive admissibility and cheap/strong comparison report.
+
+**Acceptance gates:**
+- [ ] No admissibility or unsound pruning counterexample on the section 11 suite; inconclusive mandatory checks are diagnosed, not counted as pass.
+- [ ] Dual evaluations are safe lower bounds on penalties, and combined node U is never above parent cap. Search results remain oracle-consistent.
+- [ ] Report measured bound strength/time/work and regressions; stronger bounds need not meet benchmarks yet, but any unproved or harmful optimization is disabled/versioned.
+
+### 14.5 Session 4 — Incremental scoring and seeded simulated annealing
+
+**Dependencies:** S1 complete for implementation; S2 oracle needed for differential checks. S3 may be separate development work but must close before S5.
+
+| ID | Task | Implementation / evidence |
+| --- | --- | --- |
+| S4.1 | Implement local sufficient statistics | Build pair sums, exact dimension loads/histograms/maxima, reverse mapping and full recompute state; implement versioned swap preview and pair/load/coverage deltas touching only two teams. |
+| S4.2 | Enforce transactional moves and rebase | Reject invalid/rejected/stale/foreign swaps without state mutation; verify rollback/inverse swap, unaffected teams and periodic full rebase at 1,024 attempts; abort on divergence. |
+| S4.3 | Implement deterministic PRNG and initialization | Xorshift32 literal test vectors, unbiased randBelow, seeded Fisher-Yates, valid initial partition and cross-team index mapping; enforce exact draw order and one-team handling. |
+| S4.4 | Implement annealing loop and candidate retention | Metropolis log test, geometric cooling, budget-based stop and stable ties; independently rescore and certify candidates, no annealing-only global upper bound; retain best separately from current. |
+| S4.5 | Run differential/reproducibility suites | All cross-team swaps on tiny golden partitions, 10,000-attempt random sequences with fixed seeds, large diagnostic traces, scripted acceptance edge cases and two fresh-process runs; measure score/recompute cost. |
+
+**Deliverables:** Incremental scorer, seeded SA-only mode, independently certified incumbent, replayable differential and reproducibility evidence.
+
+**Acceptance gates:**
+- [ ] Every checked incremental statistic/delta matches raw full recomputation under specified tolerances; integer state and rejection invariants match exactly.
+- [ ] PRNG seed 1 matches five golden outputs; exact trace/counters/canonical result reproduce under pinned runtime; invalid inputs and one-team cases behave explicitly.
+- [ ] SA best is verified feasible, never claims a bound/gap from convergence, and reference work budgets remain unchanged.
+
+### 14.6 Session 5 — Hybrid orchestration, CLI and benchmark harness
+
+**Dependencies:** S2, S3 and S4 complete; S1 public contract stable.
+
+| ID | Task | Implementation / evidence |
+| --- | --- | --- |
+| S5.1 | Integrate hybrid pipeline | Prepare once; SA warm start and certified L; cheap/strong best-bound frontier, deterministic targets/stops and safe interruption (including no incumbent). Reuse single incumbent store; do not prune from heuristic scores. |
+| S5.2 | Complete stable API, reporting and schemas | Implement solve/score/verify, strict normalization, rational JSON, gap/status invariants, metadata, deterministic hashes/traces, budget counters and cancellation hooks. Build declaration exports and contract tests. |
+| S5.3 | Complete CLI and worker execution | Implement stdin/files, strict JSON, stdout/stderr isolation, collision/atomic write checks, exit codes, worker-based cooperative cancellation; no host application changes or required network. |
+| S5.4 | Freeze reproducible benchmark profiles | Commit hashed synthetic 24/100/500 fixtures with seeds and caps; freeze §12 logical work budgets and comparison modes (SA-only, B&B-only, hybrid, cheap-only). Record runtime/build/toolchain/version; disable wall-time guard for deterministic runs. |
+| S5.5 | Run first comparative benchmark pass and profile | Collect feasible partition, independent L/U, gap, termination reason, counters, root/phase bounds, elapsed time and measured peak memory. Profile scoring/bounds; only introduce separately versioned safe changes after tests. |
+
+**Deliverables:** Integrated standalone solver API and CLI, frozen fixture manifest, first machine-readable benchmark/comparison report and profiling evidence.
+
+**Acceptance gates:**
+- [ ] Hybrid/cheap-only/SA-only modes return valid contract outputs; premature stop preserves active parent and U; full certificate arithmetic and CLI tests pass.
+- [ ] All three reference profiles run to logical stop or documented interruption/error; report actual certified gap or unavailable, never substitute target.
+- [ ] Tested output/fixture/hash reproducibility on selected cases; no network/database dependency and no Angular/Supabase modifications.
+
+### 14.7 Session 6 — Release verification, evidence and documentation
+
+**Dependencies:** S5 complete with frozen profiles; all S1–S4 correctness gates closed.
+
+| ID | Task | Implementation / evidence |
+| --- | --- | --- |
+| S6.1 | Run complete correctness suite | Run typecheck, build, fast, exhaustive, differential, contract, mutation and interruption suites; fix regressions and add replayable fixtures; record pass/fail/inconclusive counts and build identity. |
+| S6.2 | Run reference reproducibility suite | Run two fresh processes per N=24/100/500 with same fixture/config/seed/runtime, no wall-time guards; compare deterministic partition, L/U, gap, reason, stats and trace hashes. |
+| S6.3 | Audit certificates and benchmark outcomes | Independently verify candidate membership/score and gap arithmetic; inspect search coverage and numerical ambiguity. Compare 0% / <5% / <10% against actuals; distinguish proof of optimum from residual numeric enclosure. |
+| S6.4 | Publish developer and user documentation | Document standalone setup, API/CLI examples, objective and proofs, supported constraints, status definitions, reproducibility, performance and known limitations; link solver README to root roadmap. Keep licenses/rights notices and synthetic-only fixtures. |
+| S6.5 | Package release evidence and unresolved tasks | Publish commit/version/hash manifest, commands, full machine-readable test/benchmark artifacts and concise results; record missed targets as open performance follow-ups, not as success. Review clean source-only repo, no secrets, node_modules or generated build artifacts. |
+
+**Deliverables:** Verified versioned solver release candidate, developer documentation, reproducible test/benchmark evidence, and explicit outstanding performance/precision limitations.
+
+**Acceptance gates:**
+- [ ] No known correctness defect, no failed/inconclusive mandatory correctness tests, and all deterministic reference comparisons match; otherwise release blocked.
+- [ ] Benchmark targets are evaluated independently: 24 literal certified 0%, 100 strictly <5%, 500 strictly <10%; if missed, publish actual and keep target task open. A valid but slower/looser solver may be labeled experimental, never target-complete.
+- [ ] Evidence includes build identity, hashes, commands, statuses and real limitations. Application unchanged; source/license hygiene review passes.
+
+### 14.8 Work tracking and handoff protocol
+
+- Each session issue carries the five stable implementation task IDs, its dependencies, deliverables and acceptance checklist. Use Todo -> In progress -> Done (or equivalent project status), with blocked work noted in the issue; closing an issue requires attached evidence, not just a completed checklist. Keep partial implementation distinct from completed design in §4. No individual assignee, due date or estimate is presumed. Open follow-up issues for defects, performance gaps, or changed design rather than silently weakening an acceptance gate.
+- At the beginning of a session, identify the prior commit and completed gates; read the relevant roadmap sections; give detailed implementation asks and rationale; integrate and review incremental changes, run tests, and correct defects before proceeding. Keep each task in a reviewable commit/PR where practical, and link it to its issue. Do not claim an implemented feature before actual execution.
+- Session evidence: commit/build ID, changed file paths, command lines, pinned runtime, fixture hashes, expected vs actual results, test counts and first failed/inconclusive example, performance observations when applicable, and remaining limitations. Record explicit human review notes and verify source-only cleanliness. Run prior fast gates after each change and the relevant exhaustive suites before closure; no testing by the solver alone in place of independent oracle validation.
+- Distinguish **correctness gate**, **performance target met**, and **release candidate**. A valid interrupted certificate or an honestly missed performance target can be documented, but a missed target does not become achieved. No benchmark numbers in the roadmap until measured. No production development, deployment, app changes or evaluation submission is authorized by this planning section alone.
