@@ -293,6 +293,7 @@ The six-session structure below organizes the agreed work into testable mileston
 
 ### Session 4 — Incremental scoring and seeded annealing
 
+- [x] Define the mathematical incremental swap delta, sufficient statistics, reference PRNG, Metropolis acceptance and fixed cooling/work budgets (sections 9–10).
 - [ ] Maintain sufficient statistics for team compatibility, per-dimension maxima and redundancy loads.
 - [ ] Implement feasible swaps or moves and fast incremental scoring, including removal of a unique maximum and rollback.
 - [ ] Implement seeded annealing, deterministic tie-breaking and reproducible stopping budgets.
@@ -325,7 +326,7 @@ The six-session structure below organizes the agreed work into testable mileston
 - Baseline constraints: each synthetic integer ID 0..N-1 appears exactly once; all teams have exactly the specified size; teams are unlabeled (canonicalize members and teams). No role quotas, pair exclusions, or fixed assignments in the baseline. Constrained cases remain separate correctness/regression tests and future benchmarks.
 - Dataset PRNG: xorshift32 with unsigned 32-bit state, shifts 13, 17, 5 (left, unsigned right, left, respectively); use nonzero seed and unsigned state after each step. Dataset seeds: 24001, 100001, 500001 for N=24, 100, 500, respectively. Use a distinct search RNG seeded with 20270101; record any other seeds as independent runs. Do not reuse dataset RNG state for optimization.
 - Generate fixtures in increasing person ID, then increasing block, then question order. For each person and block, draw a block base b = (next_u32 mod 5) - 2; for each of its eight questions draw e = (next_u32 mod 3) - 1 and set r = clamp(b + e, -2, 2). If a generated 64-response vector is all zero, set its first response to 1 without consuming another random number. This creates deterministic correlated synthetic block responses that can exercise both coverage and redundancy, without selecting cases to flatter a solver.
-- Commit the generated vectors or a canonical serialization hash, generator version, parameters and expected score fixtures. Freeze the benchmark datasets before optimization tuning. Record the deterministic node/move budgets, time limits, machine/runtime versions and termination reason in every report; specific production budgets are tuning decisions to be justified and frozen before comparative runs.
+- Commit the generated vectors or a canonical serialization hash, generator version, parameters and expected score fixtures. Freeze the benchmark datasets before optimization tuning. Record deterministic node/move budgets, time limits, machine/runtime versions and termination reason in every report. The reference annealing move budgets are fixed in section 10.3; branch-and-bound node/time budgets remain tuning decisions to be justified and frozen before comparative runs.
 - Build separate tiny oracle fixtures (e.g., 4 people in teams of 2, 8 in teams of 4 and 12 in teams of 4) with brute-force enumeration, edge cases, constrained or infeasible inputs and deliberately redundant teams. The 24-person exact case is much larger than the tiny oracle and may be computationally demanding; use bounds, symmetry reduction and a feasible warm start. Exactness is a target, not a runtime promise.
 - Record target versus actual certified gap even when the solver misses the target. These are goals, not guaranteed results or deadlines.
 
@@ -347,3 +348,186 @@ UI redesign, application/database migrations, cloud deployment, LLM-driven team 
 ## 8. Working method from the evaluation
 
 Complete a session only when the implementation and tests are reviewed and working. Provide detailed requirements and rationale, run the output, explain errors or design disagreements, ask for clarification where necessary and require the coding assistant to test its work. Iterate before moving to the next milestone; do not equate a single successful generation with acceptance.
+
+## 9. Incremental scoring contract (BCC v1)
+
+This is the reference design for Session 4. It preserves exactly the objective from section 2.2 and the fixed-size partition constraints. It does not change the mathematical certificate in section 3. Implementation and numerical certification are still pending.
+
+### 9.1 Sufficient statistics
+
+For each team t with final size m_t and member set T_t, store:
+
+| State | Definition / invariant |
+| --- | --- |
+| members | Fixed-size array of stable integer person IDs; one entry per slot; reverse map person -> team/slot |
+| F_t | Sum of p(i,j)=sim(i,j) over unordered pairs i<j in T_t |
+| S_td | Sum of q(i,d) over T_t for dimension d |
+| H_td[b] | Count of members whose contribution is b/32, for b=0..32 |
+| M_td | Largest occupied histogram bin divided by 32 (zero if empty) |
+| score_t | 0.50*C_t + 0.30*V_t - 0.20*R_t |
+
+For v1 synthetic inputs, q(i,d)=(16+sum of the eight raw integer responses)/32, so q is exactly representable using its integer numerator b in [0,32]. Store S_td as an integer sum of these numerators internally (divide by 32 only when scoring); histograms have exactly 33 bins. The histogram counts sum to m_t, and the weighted bin sums equal the stored load. For other input domains, use a multiset with multiplicities, or scan the small team's members; do not quantize existing scores or silently change the objective.
+
+Compute from the statistics (D=8, c=0.80 and s=0.60):
+
+```text
+B_t = binom(m_t, 2)
+C_t = F_t / B_t
+V_t = sum_d min(c,M_td)/(D*c)
+R_t = sum_d [max(0,S_td/m_t-s)/(1-s)]^2 / D
+score_t = 0.50*C_t + 0.30*V_t - 0.20*R_t
+score_total = sum_t score_t
+```
+
+Precompute contributions and the symmetric pairwise similarity matrix once from the fixed vectors. Set the diagonal of the search cache to zero for incident-sum bookkeeping only. The authoritative cosine definition is unchanged for distinct people. Keep a pure full-recomputation scorer independent of these caches.
+
+### 9.2 Constant-locality swap delta
+
+Baseline teams have exact capacities, so a legal move is a swap of two different people i in team a and j in team b, a!=b. Define the incident sum for any person u:
+
+```text
+h_t(u) = sum_{v in T_t, v!=u} p(u,v)
+```
+
+For a swap i<->j, only the two involved teams change. Subtract i's old incident pairs and add j's incident pairs with the members left behind. Since h_a(j) includes p(i,j), remove that term; the symmetric argument applies to b:
+
+```text
+deltaF_a = -h_a(i) + h_a(j) - p(i,j)
+deltaF_b = -h_b(j) + h_b(i) - p(i,j)
+F'_a = F_a + deltaF_a
+F'_b = F_b + deltaF_b
+
+S'_ad = S_ad - q(i,d) + q(j,d)
+S'_bd = S_bd - q(j,d) + q(i,d)
+
+H'_ad = H_ad with one count removed at bin(i,d) and one added at bin(j,d)
+H'_bd = H_bd with one count removed at bin(j,d) and one added at bin(i,d)
+M'_td = largest occupied bin of H'_td / 32
+```
+
+All other pairs, loads, maxima and team sizes are unchanged. Update the histogram even if the outgoing person was the unique maximum; if the former maximum bin becomes empty and the incoming bin is smaller, scan downward to the next occupied bin. Tied maxima are preserved by their counts; equal incoming/outgoing bins have no net change. Do not replace the maximum with zero merely because its previous owner is removed.
+
+Define phi(y)=[max(0,y-s)/(1-s)]^2. The exact BCC delta is
+
+```text
+deltaC = deltaF_a/B_a + deltaF_b/B_b
+deltaV = sum_{t in {a,b},d} [min(c,M'_td)-min(c,M_td)]/(D*c)
+deltaR = sum_{t in {a,b},d} [phi(S'_td/m_t)-phi(S_td/m_t)]/D
+
+deltaBCC = 0.50*deltaC + 0.30*deltaV - 0.20*deltaR
+BCC(P') = BCC(P) + deltaBCC
+```
+
+Proof: BCC is a sum over teams, so all unaffected terms cancel. Compatibility changes only on pairs incident to removed/inserted members; coverage and redundancy depend solely on the updated maxima and loads. These statistics therefore determine the exact change without rescoring the other teams. Keep the normalization by the final size of each affected team (B_a and B_b may differ).
+
+Worked example: if m=4, outgoing contribution in a dimension is 0.875 (bin 28), incoming contribution is 0.50 (bin 16) and other contributions are 0.75, 0.625, 0.25, the old maximum is 0.875, new maximum is 0.75, normalized capped coverage in that dimension changes from 1 to 0.9375 before dividing by D, and load falls from 2.50 to 2.125. Average load falls from 0.625 to 0.53125, so the redundancy penalty for that dimension falls from (0.025/0.40)^2 to zero before dividing by D. This illustrates why removing a unique maximum must be handled correctly.
+
+### 9.3 Preview, commit, rollback, and complexity
+
+- Propose a swap by slot IDs; validate membership, capacities and any configured constraints before evaluating. For baseline fixtures every cross-team swap is feasible. Additional constraints may reject swaps; no invalid move may update statistics or the incumbent.
+- Build a local delta preview for the two teams with staged pair sums, integer loads and bin count changes. Calculate new maxima from the staged counts and compute prospective scores. Preview is pure: rejected swaps must leave all partition and score state unchanged, including maps and caches.
+- On acceptance atomically swap slot IDs, update reverse map, pair sums, loads, counts and maxima, replace the two cached scores and update total by the delta. If an in-place implementation is later used, keep exact pre-move state (including old floating values) for rollback; do not undo by subtracting a rounded delta.
+- Directly compute the four h sums from the two small member arrays; this avoids an O(N) cache update on every accepted swap. Time per preview/commit is O(m_a + m_b + D*BINS) worst case (BINS=33), normally O(m_a + m_b + D) if maximum bins do not vanish. With m=4 or 5 and D=8, this is independent of pool size after preprocessing. Pair cache precomputation costs O(N^2*64) time and O(N^2) memory; team statistics cost O(K*D*33+N), e.g. 125,250 triangular entries including the zero diagonal for N=500. A full scorer costs O(sum_t m_t^2 + N*D) given the cached pairs.
+- An optional incident-sum cache for every (team, person) can be considered only after profiling; after removing i and inserting j update h_t(u) by subtracting p(u,i) and adding p(u,j), with zero diagonal. This makes queries constant-time but costs O(N) per changed team, unnecessary for the reference sizes.
+- For branch-and-bound assign/unassign, reuse the same pair sum, histogram and integer-load invariants for partial teams: adding u increases F_t by h_t(u), increases S and counts; removal reverses the update. Partial statistics are inputs to the bounds in section 3, not a feasible BCC score. Use final capacities for bound denominators, not the current partial team size.
+- Recompute the full ordinary score and statistics at initialization, every 1,024 attempted proposals, and at termination. Rebase ordinary caches from this reference on the fixed schedule; deviations beyond the documented regression tolerance are defects (stop and diagnose). Recompute apparent record candidates independently before retaining them. Treat the ordinary incremental score as a heuristic search score; derive certified L from conservative evaluation of the actual feasible partition, not an accumulated floating-point delta. Never use the annealing score as an upper bound.
+
+## 10. Reproducible simulated annealing (reference strategy v1)
+
+The purpose of annealing is to find better feasible incumbents quickly, particularly at N=100 and N=500, and warm-start branch-and-bound at N=24. The annealer cannot certify optimality. This is a deterministic reference policy for the fixed benchmark fixtures, not a claim that its parameters are optimally tuned.
+
+### 10.1 PRNG and initialization
+
+- Use a separate xorshift32 run state initialized to the unsigned nonzero search seed 20270101; reject a zero seed. Implement exact 32-bit semantics in TypeScript:
+
+```ts
+let state = seed >>> 0;
+if (state === 0) throw new Error("seed must be nonzero");
+function nextU32(): number {
+  state = (state ^ (state << 13)) >>> 0;
+  state = (state ^ (state >>> 17)) >>> 0;
+  state = (state ^ (state << 5)) >>> 0;
+  return state;
+}
+```
+
+- Use rejection sampling for integer indices. Xorshift32 cycles through the 2^32-1 nonzero outputs, so map u=nextU32()-1 into [0,2^32-2]. Let M=2^32-1, limit=M-(M mod n); redraw until u<limit, then return u mod n for randBelow(n). Require positive integer n<=M; perform the limit calculation in Number arithmetic (not signed 32-bit bitwise arithmetic). For Metropolis decisions use open-interval u=nextU32()/2^32 in (0,1). These choices and draw order are part of the versioned policy.
+- Start with stable person IDs sorted numerically, then seeded Fisher-Yates (for k=N-1 down to 1, swap positions k and randBelow(k+1)). Slice the shuffled array into consecutive fixed-size team slots, in configured capacity order. This produces a feasible baseline partition without a retry loop. Keep slots in stable order throughout the run; do not sort or reorder during annealing.
+- For optional role or assignment constraints, require a validated feasible initial partition supplied by a documented deterministic constructor or caller. If construction fails, report that no initial feasible solution was found; do not infer global infeasibility without proof. Swaps may be insufficient to connect a constrained search space; future feasible cycles or other neighborhoods require separate tests.
+
+### 10.2 Neighborhood and acceptance
+
+At proposal k, use the PRNG to pick first slot i=randBelow(N), then a uniformly chosen slot outside i's team. For a contiguous team interval [start,start+m), choose z=randBelow(N-m); second slot j=z if z<start, otherwise z+m. The two draw steps always choose a cross-team swap and preserve capacities; the resulting swap proposal is symmetric between a state and its reverse. If there is only one team, no cross-team neighborhood exists; return the initial feasible partition.
+
+Draw one Metropolis uniform u for every attempted proposal, including improving, equal-score and constraint-rejected proposals, after drawing its two indices. This makes RNG consumption explicit and reproducible. Use the local scorer to calculate delta=score_after-score_before for a feasible swap.
+
+```text
+Accept if delta >= 0.
+Otherwise accept if log(u) < delta/T(k).
+Reject if not feasible, or if neither acceptance condition holds.
+```
+
+This is the standard maximization Metropolis probability exp(delta/T) for downhill moves, expressed in logarithmic form to avoid underflow. Always keep T>0. In particular, acceptance uses the global BCC sum delta, not divided by K. Accepted neutral moves allow exploration; downhill moves help escape local maxima. The best incumbent is tracked separately from the current (possibly worse) state.
+
+### 10.3 Cooling schedule and deterministic work budgets
+
+Use a geometric cooling schedule, independent of elapsed time and acceptance rate:
+
+```text
+T0 = 0.08
+Tend = 0.0005
+T(k) = T0 * exp(log(Tend/T0) * k/(B-1)), k=0..B-1
+```
+
+| Benchmark | Team size | Attempted proposals B | Initial T | Final T | Search seed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 24 people | 4 | 20,000 | 0.08 | 0.0005 | 20270101 |
+| 100 people | 5 | 100,000 | 0.08 | 0.0005 | 20270101 |
+| 500 people | 5 | 500,000 | 0.08 | 0.0005 | 20270101 |
+
+These are initial fixed engineering budgets, not performance guarantees. One attempted proposal counts even if invalid or rejected. Advance the cooling index for every attempt. No adaptive cooling, random reheating, early convergence cutoff, time-driven schedule or hidden restart in the reference run. The same absolute temperature is appropriate as an initial policy because each swap changes only two normalized team scores. For example a loss of 0.04 is accepted with probability exp(-0.04/0.08), about 0.607 at the start; uphill moves are always accepted. Time-limit/cancellation may interrupt a run; report the completed proposal count and partial result, not the result of a full budget.
+
+Optional tuning experiments (alternate temperatures, larger budgets, restart seeds) must use explicit versioned settings and be reported separately; do not silently replace the reference result or cherry-pick the best seed. A new objective requires a new benchmark version.
+
+### 10.4 Best solution, hybrid integration and outputs
+
+- Independently score the initial feasible partition and retain a copy. After each accepted move, compare the ordinary incremental score against the best verified score; if it appears to improve or is within the regression tolerance, recompute the candidate using the independent full scorer before updating the retained best. At exact ordinary-score ties choose the lexicographically smallest canonical partition (sort members, then sort equal-capacity teams; for unequal sizes sort by capacity then members). Do not reorder the working slots or consume RNG in tie-breaking. Record the best among independently evaluated candidates, not a claim that the estimated run finds the globally optimal partition.
+- Re-evaluate every candidate proposed as a certified incumbent with the conservative numeric method in section 3.6. Keep the strongest validated lower bound L and its feasible partition; an approximate score alone does not justify pruning. For N=24, after annealing run exact branch-and-bound using this L. For N=100/500, use it as a warm start to a budgeted certified branch-and-bound or valid root/frontier bound process. On interruption retain the incumbent and active bounds. Report the actual gap (not merely heuristic improvement).
+- Export objective version, fixture hash, N, capacities, constraints, seed, PRNG version, initial/current/best ordinary scores, certified incumbent interval, proposal budget, attempts, feasible proposals, accepted/rejected/downhill counts, final temperature, termination reason, canonical partition and elapsed time. Also publish the separate certified global upper bound U, L and gap when available. A heuristic-only run without a valid U must report the gap as unavailable; never infer gap from acceptance rate or score convergence.
+
+### 10.5 Pseudocode and reproducibility checks
+
+```text
+rng = xorshift32(search_seed)
+P = initialize_feasible_partition(rng)
+stats = build_stats(P)
+best = independently_scored_copy(P)
+
+for k = 0..B-1:
+    i = rng.randBelow(N)
+    j = slot_outside_team(i, rng.randBelow(N-size(team(i))))
+    u = rng.nextU32() / 2^32
+    T = T0 * exp(log(Tend/T0) * k/(B-1))
+
+    if swap_is_feasible(P,i,j):
+        preview = incremental_swap_preview(P,stats,i,j)
+        if preview.delta >= 0 or log(u) < preview.delta/T:
+            commit(preview)
+            if current_score appears >= best.score within tolerance:
+                compare_independent_full_score_and_keep_best(P)
+    if (k+1) mod 1024 == 0:
+        verify_and_rebase_stats_against_full_recomputation(P)
+
+verify_final_stats()
+return best, run_statistics
+```
+
+Determinism contract: with the same fixture bytes, ordered IDs, parameters, seed, budgets and pinned Node/runtime version, the canonical best partition, scores, proposal counts, termination reason and RNG state (or trace hash) must repeat exactly; exclude wall-clock timing from equality. Do not claim cross-version bitwise equality for Math.log/exp or floating-point reductions without establishing it. Maintain fixed iteration and summation order; no parallel nondeterministic reductions, ambient randomness or system time in search decisions.
+
+Test obligations:
+- Compare incremental deltas and committed scores to the independent full scorer for every swap on tiny fixtures and long seeded random swap sequences. Include unequal sizes, unique/tied maxima, same bins, near-cap/saturation transitions and swaps that leave score unchanged.
+- Verify rejected or invalid proposals leave partition and statistics identical, including reverse maps; verify swap-back returns exact integer state and scores within regression tolerance. Assert pair sums, histogram counts, maxima and loads after each checked operation.
+- Check xorshift32 outputs and unbiased-range/index logic with fixed test vectors; ensure no zero seed; compare two complete runs (including proposal/acceptance trace or hash) at each reference size. Test the one-team case, budget completion, cancellation and constraints separately.
+- Confirm that the best verified feasible score does not decrease across record updates, that all proposed/accepted move counters reconcile, and that the incumbent supplied to branch-and-bound is independently certified.
+- Measure incremental versus full scorer speed, cache memory, annealing quality at the fixed budgets and the resulting effect on branch-and-bound node counts and certified gaps. Publish failures as well as successes; the target gaps remain goals until measured.
+
