@@ -278,10 +278,11 @@ The six-session structure below organizes the agreed work into testable mileston
 
 ### Session 2 — Oracle and exact branch-and-bound
 
+- [x] Define independent exhaustive enumeration, symmetry rules, leaf counts, numeric truth and golden fixtures (section 11).
 - [ ] Implement exhaustive enumeration for tiny pools, canonicalizing team symmetry.
 - [ ] Implement branch-and-bound with a simple, provably admissible initial bound.
 - [ ] Compare exact scores with the brute-force oracle on tiny deterministic cases, including infeasible and constrained inputs.
-- [ ] Record the bound derivation and test that every sampled exact completion is no greater than its upper bound.
+- [ ] Validate the documented bound against independently enumerated feasible completions (section 11.4).
 
 ### Session 3 — Stronger certified upper bounds
 
@@ -308,6 +309,7 @@ The six-session structure below organizes the agreed work into testable mileston
 
 ### Session 6 — Verification, documentation and evidence
 
+- [x] Define the correctness gates and test strategy for optimality, bounds, incremental scoring, interruption and reproducibility (section 11).
 - [ ] Run the complete Node test suite and the reproducible benchmark suite.
 - [ ] Verify exact agreement with the brute-force oracle, feasibility, bound validity, incremental/full-score equality and seeded reproducibility.
 - [ ] Document the objective, bound proofs and assumptions, API/CLI usage, input/output schema, examples, tests and limitations.
@@ -531,3 +533,106 @@ Test obligations:
 - Confirm that the best verified feasible score does not decrease across record updates, that all proposed/accepted move counters reconcile, and that the incumbent supplied to branch-and-bound is independently certified.
 - Measure incremental versus full scorer speed, cache memory, annealing quality at the fixed budgets and the resulting effect on branch-and-bound node counts and certified gaps. Publish failures as well as successes; the target gaps remain goals until measured.
 
+## 11. Independent brute-force oracle and verification strategy (reference v1)
+
+This is the test contract for Sessions 1–6. Correctness gates come before performance targets. The oracle is a deliberately slow, independent implementation for tiny instances, not a second optimized solver. It must never use a production bound, incremental cache, annealer, pruning decision or production symmetry helper to decide which partitions to evaluate.
+
+### 11.1 Exhaustive partition enumeration
+
+Inputs: validated synthetic response vectors with unique integer IDs; fixed team capacities >= 2 summing to N; the versioned BCC v1 parameters; and optional declarative constraints. Reject malformed inputs separately from valid but infeasible requests. The reference oracle handles N <= 12 by default; larger runs require an explicit override and work budget. A stopped oracle is incomplete and cannot certify the optimum or infeasibility.
+
+For interchangeable, unlabeled teams, maintain a multiset of remaining capacity values. Anchor each next team on the smallest remaining ID and enumerate every distinct remaining capacity and every combination of the other m-1 members in lexicographic order. Remove those members and one occurrence of the chosen capacity; recurse; restore state on return. At a terminal node validate all constraints from scratch and score the partition from scratch. Do not use score-based pruning. If constraints refer to team identities, roles or noninterchangeable slots, use a separate labeled-slot enumeration: select the next fixed slot and enumerate all combinations of its capacity from the remaining IDs, then check the declarative constraints at leaves. Do not remove label permutations unless the relevant constraints are invariant under them.
+
+```text
+visit(remaining, capacityMultiset, teams):
+    if remaining is empty:
+        assert capacityMultiset is empty
+        if independently_feasible(teams):
+            record(full_reference_score(teams), canonical_copy(teams))
+        return
+    a = smallest(remaining)
+    for m in sorted_distinct(capacityMultiset):
+        for S in combinations(remaining without a, m-1):
+            T = {a} union S
+            visit(remaining without T, capacityMultiset minus one m, teams + T)
+
+visit(sorted_ids, capacities, [])
+```
+
+Proof: in every feasible unlabeled partition exactly one team contains the smallest remaining person. Its size is one of the remaining capacity values and its other members form exactly one enumerated combination. Removing that uniquely determined team yields the same problem on a smaller pool. Induction proves coverage and uniqueness; selecting each distinct size only once removes only interchangeable labels. Leaf filtering retains every feasible partition, including optima, without relying on the solver's constraint logic.
+
+For the unconstrained case with c_m occurrences of size m, the expected number of leaves is N! / (product_t m_t! * product_m c_m!). For labeled slots omit the c_m! factors. Check this count, the uniqueness of canonical keys, and complete ID coverage before trusting scores.
+
+| Fixture capacities | N | Unlabeled leaf count |
+| --- | ---: | ---: |
+| [2,2] | 4 | 3 |
+| [2,2,2] | 6 | 15 |
+| [4,4] | 8 | 35 |
+| [2,4,4] | 10 | 1,575 |
+| [4,4,4] | 12 | 5,775 |
+
+Record total visited leaves, feasible leaves, status (complete/incomplete/infeasible), best ordinary score and canonical partition, exact score or conservative interval, and all tied optima when exact equality is decidable. Canonicalize only interchangeable teams; preserve labels otherwise. For ordinary-score ties apply the lexicographic policy of section 10.4; never use a tolerance to declare a mathematically exact tie. On a complete valid request with zero feasible leaves, return proven infeasible with no fabricated score or gap.
+
+### 11.2 Independent scorer and numeric truth
+
+Place the oracle and direct scorer in test-only modules (e.g., solver/test/oracle/). The oracle directly loops over raw integer responses, all unordered team pairs and all eight dimensions, deriving q, each cosine, coverage maxima and mean-load penalties afresh according to section 2.2. No production pair matrix, histogram, cached maxima, score delta, upper-bound helper or feasibility validator may be imported. Shared input types and the explicitly versioned constants are acceptable; independently verify those constants against literal golden fixtures. Test ordinary floating-point agreement using abs(a-b) <= 1e-10 + 1e-10 * max(abs(a),abs(b)); integer state, counts and canonical keys require exact equality.
+
+Use two numeric tracks:
+
+- **Exact rational fixtures:** equal integer norm squares (e.g., every response is +2 or -2), or pairs whose norm-product square roots are exact integers. Compute cosines, q, caps, saturation and all terms as BigInt rational numbers. Compare rational scores by cross multiplication and test exact ties and pruning boundaries without floating-point tolerances.
+- **General integer fixtures:** independently construct rational enclosures of cosine. For raw response vectors let a=sum r_i*r_j, b=sum r_i^2 and c=sum r_j^2 (b,c>0). With integer precision scale Q=10^p, let h=floor_sqrt(b*c*Q^2). Then h/Q <= sqrt(b*c) <= (h+1)/Q; when h^2=b*c*Q^2 use equality. Evaluate a divided by these positive endpoints with sign-aware ordering. Apply the affine similarity transform and exact rational coverage/redundancy; sum weighted rational interval endpoints. Start with p=24, refine deterministically by 16 decimal digits up to p=96 if comparison is unresolved. Never round an unresolved comparison into an exact optimum. This test oracle is independent of production interval implementation and not a requirement that production use the same precision.
+
+For every feasible leaf record [l(P),u(P)]. Exhaustive enumeration yields L_oracle=max_P l(P), U_oracle=max_P u(P). A candidate is proven globally optimal if exact rational comparison establishes it, or its lower endpoint dominates the upper endpoints of all other feasible candidates (equality allowed). If intervals overlap and exact equality is not established, report the remaining interval and ambiguity; refinement alone cannot always resolve true ties. Compare production L/U against independent rational scores on exact fixtures, and compare against refined oracle enclosures on general fixtures. A production inequality is disproved when the reference enclosure proves the violation; overlapping intervals at the boundary are inconclusive unless exact comparison or a separately justified enclosure test settles them. Do not use oracle interval endpoints as exact values.
+
+### 11.3 Golden fixtures and generated cases
+
+Commit raw fixture data, version, expected exact rational scores or independent reference enclosures, and canonical serialization/hash before tuning. Use separate synthetic correctness and benchmark data; never include real questionnaires or personal information.
+
+Minimum hand-derived cases:
+
+- Four people, capacities [2,2]: two all-+2 response vectors and two all--2 vectors. A positive-only team has (C,V,R)=(1,1,1), BCC=3/5; a negative-only team has (1,0,0), BCC=1/2; a mixed team has (0,1,0), BCC=3/10. The unique unlabeled optimum has score 11/10 and the other two partitions have 3/5. This detects sign, scaling, averaging and global-sum errors.
+- Four identical all-+2 vectors: all three partitions tie at 6/5; test canonical output and exact equality. Four identical all--2 vectors: all three tie at 1.
+- Identical, opposite, orthogonal, mixed-norm and sparse nonzero vectors; coverage below/above cap, redundancy inactive/active, unique and tied maxima, zero pair similarity, unequal team capacities, one team and last slot. For baseline integer q, the decimal cap 0.80 cannot occur as q exactly; use q=25/32 and 26/32 as adjacent cap cases. Test average-load saturation exactly where representable (e.g., 3/5 for a size-5 team with integer loads totaling 96/32), and use a direct rational component fixture for exact cap equality.
+- Pair exclusions, must-link constraints, fixed assignments and role quotas when supported: cases with exactly one feasible solution, several, and none. Validate labeled versus unlabeled cases explicitly. Unsupported constraint types must fail explicitly, not be ignored.
+- Reject duplicates, missing/non-finite/out-of-domain response values, zero norm, invalid capacity, inconsistent constraints and zero/invalid PRNG seeds. Distinguish malformed, proven infeasible and no feasible solution found within a budget.
+
+Reference generated suite: 32 fixed seeds 1..32, using the section 5 dataset generator independently verified against literal PRNG vectors, for N=4/6/8; additional seeds 41..48 at N=10/12 for mixed capacities and mixed norms. Add paired exact rational fixtures with ±2 responses. Keep regression cases discovered by failures as committed fixtures. Use deterministic seeds and print the fixture hash and seed on failure; no ambient randomness. The 12-person suite may run in a separate exhaustive tier, not be silently skipped.
+
+### 11.4 Optimality, admissibility and interruption tests
+
+1. Run branch-and-bound with no warm start and with a separately verified warm start. On each tiny feasible fixture compare the production partition's independent score against the oracle optimum. Require exact agreement on decidable rational cases, enclosure-supported optimality or explicitly reported residual interval on general cases. Validate membership, constraints and score of every returned incumbent; check exhaustive infeasible cases. Do not require identical optimal partitions unless the solver promises the same canonical tie rule: pruning on U_node <= L can legitimately discard tied optima.
+2. Enumerate reachable partial assignments independently, without production pruning or symmetry restrictions, by assigning sorted IDs to nonfull labeled slots. At each selected state retain assigned sets, remaining IDs and capacities. Use a separate residual labeled-slot completion enumerator (combinations of each remaining capacity, preserving assigned members and checking constraints at leaves). Exhaustively test every such state for N<=8 on the designated golden fixtures and seeds 1..4; for the larger tiny suite test the root, complete leaves and at least 64 deterministic partial states per fixture (or all if fewer), including constrained cases and unequal sizes. Include alternative assignment orders/non-prefix states as targeted fixtures. No feasible completions means the admissibility assertion is vacuous, not that the bound itself proves infeasibility.
+3. For every independently scored feasible completion P, require each implemented C0/C1/C2 upper bound >= C_sum(P), each V0/V1/V2 upper bound >= V_sum(P), each R0/R1/R2 lower bound <= R_sum(P), and each combined U_node >= BCC(P). Check separately against exact rationals or independently refined enclosures per section 11.2. Log node assignments, residual capacities, component bound, violating completion, score interval, implementation/version and seed on failure. Test complete-node equality in exact arithmetic or conservative enclosure containment. Test claimed bound dominance only where mathematically guaranteed (including min/max tightening); do not assume every raw relaxation dominates every other one.
+4. Instrument pruning: for every deliberately inspected pruned tiny node, enumerate all feasible completions and prove none exceeds the certified incumbent used at that pruning instant. Test equality, close-but-strict differences, negative/zero synthetic score contracts and outward rounding. Include incompatible component extrema, competing candidates and relaxed constraints. Mutation tests must catch an unsafe prune caused by a reversed comparison or a missing upper enclosure.
+5. Force deterministic interruption at node budgets 0, 1, 2, 5, 20, 100 and at defined checkpoints inside parent expansion, including immediately before all children are retained. Assert that the independently scored incumbent is feasible, L is a valid lower endpoint, U is a valid global upper endpoint, and L<=OPT<=U on exact fixtures; do not treat absent incumbent as zero. Verify that every unexplored feasible leaf is covered by a retained frontier or parent bound or a valid dominance proof. Verify pending numeric leaf enclosures remain represented. At fixed budget prefixes of the same deterministic run, retained certified L cannot decrease; U need not be monotone unless explicitly intersected with prior valid global bounds. Test gap arithmetic at equal/unequal/zero L, negative L where permitted and interrupted/no-incumbent states. No fabricated finite gap.
+
+### 11.5 Incremental scoring differential tests
+
+For each feasible partition of the N<=8 golden suite, enumerate every unordered cross-team person pair. For each swap, independently construct a copied swapped partition and fully rescore from raw responses; assert preview delta equals the difference between full scores and per-team C/V/R deltas match. Test commit and rejection on separate copies. Assert both affected teams' pair sums, exact load numerators, histogram bins, counts and maxima, capacities, reverse map and global cached score agree with independently rebuilt state. Unaffected teams remain unchanged. Reject invalid/same-team moves according to the API contract; invalid and rejected moves must not mutate any state. Confirm swap-back restores membership and all exact stats bit-for-bit, and ordinary scores within tolerance.
+
+Run stateful sequences of 10,000 attempted swaps for each of seeds 1..8 on at least the [2,4,4] and N=24 reference fixtures. Use separate deterministic test RNG/decision stream; exercise commit, reject, invalid proposals where constraints apply, deliberate inverse swaps, unique maximum removal, ties, equal bins, cap/saturation crossings and unchanged-score swaps. Compare after every step, not only after accepted moves; verify the periodic rebase at attempts 1,024, 2,048, etc., and final rebase. Inject a corrupt tally to ensure the verifier detects it. For N=100/500 run fixed 2,048-attempt diagnostic traces with full independent comparison at each attempt in the extended tier; production reference runs retain their section 9 schedule. Record first divergence and replayable prefix. Validate best candidate by independent certified rescoring, never by cache agreement alone.
+
+### 11.6 Seeded reproducibility and annealing behavior
+
+- Golden PRNG: for seed 1, first five xorshift32 outputs must be 270369, 67634689, 2647435461, 307599695, 2398689233. Test unsigned high-bit handling, rejection-sampling boundaries using scripted draws (including n=1, n non-divisor of 2^32-1, and a value in the rejected tail), open uniforms, Fisher-Yates and cross-team index mapping for mixed capacity. Reject invalid seeds before coercion. Check that rejected proposals and neutral/uphill moves still consume the prescribed uniform draw.
+- Script delta and uniform inputs to test uphill, neutral, downhill accepted/rejected and exact acceptance threshold behavior. Verify geometric cooling endpoints, monotonic decrease, positive temperature and attempted-proposal indexing. Test one-team return, budget and deterministic cancellation. Separate initial-construction failure from proof of infeasibility.
+- Compare optimized annealing to a tiny reference transition loop using full recomputation instead of deltas, with identical scripted proposals and uniforms far enough from floating-point decision boundaries to establish expected transitions. For near-boundary cases compare the decision to the documented numeric policy, not an unjustified bit-for-bit full/delta score equality.
+- Run the full section 10 budgets twice in fresh Node processes for each of N=24,100,500 with the same input bytes, version, parameters, seed and pinned runtime. Compare canonical partition, numeric output, proposal/acceptance counters, attempted budget, termination reason, final RNG state and deterministic SHA-256 trace of canonical event records. Include initialization permutation and per-attempt index, proposed slots, feasibility, accept decision, RNG state and score evolution in the trace; define numeric serialization and ordering, excluding timing. Use built-in node:crypto. Require exact same-process/runtime repeatability; no cross-runtime bitwise promise. For different seeds verify the RNG streams against their expected vectors and report results separately; do not demand different optimal scores or partitions.
+- Verify the retained best independently scored value is not worse than the initial value, record updates do not decrease it, and counters reconcile (attempts=feasible+invalid; feasible=accepted+feasible-rejected; downhill accepted <= accepted). Verify constraints after every accepted move on tiny traces. Cancellation at a fixed attempt count must reproduce the same completed prefix, while time-driven cancellation is reported separately.
+
+### 11.7 Test tiers, evidence and acceptance gates
+
+Use plain TypeScript and Node's built-in node:test and node:assert/strict; no database, container, network or external runtime library. Implement standalone scripts in solver/package.json (proposed names: test, test:exhaustive, test:repro, bench) with a pinned Node version and a documented offline TypeScript execution/build path. Suggested directories: test/unit, test/oracle, test/bounds, test/incremental, test/annealing, test/fixtures. Keep the independent oracle out of the production solver dependency graph.
+
+| Tier | Required checks | Gate |
+| --- | --- | --- |
+| Unit / fast | Golden scores, validation, enumeration counts, PRNG, acceptance, bounded tiny oracle, swap/cache invariants | Every change; zero failures |
+| Exhaustive | N<=12 exact/enclosed truth, partial-node component bounds, prune and interruption audit, long differential swap traces | Before merging search/scoring changes |
+| Reproducibility | Two fresh-process reference runs per benchmark, full deterministic output/trace comparison, fixed-prefix cancellation | Before publishing comparative results |
+| Benchmarks | Frozen 24/100/500 fixtures, verified feasible incumbents, actual certified L/U/gap and runtime/work counters | Release evidence; report missed targets |
+
+Retain a machine-readable test/benchmark report with commit, fixture hash, objective/PRNG version, Node/TypeScript versions, configuration, counts, pass/fail/inconclusive status, seeds, work budgets, wall time and first failing counterexample. Report numeric ambiguities explicitly; an inconclusive mandatory certification check is not a pass. Record representative test mutations (drop a leaf, flip redundancy sign, undercount a maximum, change PRNG draw order, discard interrupted parent, prune with ordinary score) and verify affected tests fail. Fix any correctness defect before tuning. Timing comparisons are observational, not brittle CI thresholds.
+
+The mathematical admissibility proofs in section 3 and conservative arithmetic remain necessary; even exhaustive testing on small fixtures is not a proof for every input. A successful oracle run at N=12 is not a proof for N=24, and a successful annealing run is not a certificate at any N. Only the actual independently valid certificate counts toward the benchmark targets of 0%, <5%, and <10%. If interval uncertainty prevents literal zero, report the achieved enclosure/gap rather than relabeling it exact.
+
+**Status:** oracle enumeration, test fixtures, verification tiers and numeric acceptance rules are specified here; implementation, execution of the production test suite, benchmark results and certification are pending.
